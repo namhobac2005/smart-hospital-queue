@@ -6,7 +6,7 @@ import { AdminHeader, Panel } from '../../admin/ui'
 import type { AdminPageProps } from '../../admin/store'
 import { Modal, btn } from '../../components/ui'
 
-const ROLES: Role[] = ['admin', 'headnurse', 'nurse', 'doctor', 'patient']
+const ROLES: Role[] = ['admin', 'headnurse', 'nurse', 'staff', 'doctor', 'patient']
 
 export default function Roles({ user, users, store, notify, onLogout }: AdminPageProps) {
   const [sel, setSel] = useState<Role>('headnurse')
@@ -190,11 +190,13 @@ export default function Roles({ user, users, store, notify, onLogout }: AdminPag
               <button
                 className={`${btn.base} ${btn.primary}`}
                 onClick={() => {
-                  store.savePermissions(sel, draft)
-                  store.log({ action: 'permission', entityType: 'Vai trò', entity: ROLE_LABEL[sel], details: `Cập nhật ${changes.length} quyền`, changes })
-                  notify(`Đã cập nhật phân quyền vai trò ${ROLE_LABEL[sel]}`)
-                  setConfirm(false)
-                  setDraft(null)
+                  void store.savePermissions(sel, draft)
+                    .then(() => {
+                      notify(`Đã cập nhật phân quyền vai trò ${ROLE_LABEL[sel]}`)
+                      setConfirm(false)
+                      setDraft(null)
+                    })
+                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Không thể cập nhật phân quyền'))
                 }}
               >
                 Xác nhận lưu
@@ -210,7 +212,7 @@ export default function Roles({ user, users, store, notify, onLogout }: AdminPag
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-[12.5px] text-muted">Thay đổi được ghi vào Nhật ký hệ thống. Bản mẫu chưa áp dụng phân quyền này cho phiên đăng nhập đang chạy.</p>
+          <p className="mt-3 text-[12.5px] text-muted">Thay đổi được lưu vào cơ sở dữ liệu và áp dụng cho các yêu cầu sau khi đăng nhập lại.</p>
         </Modal>
       )}
     </div>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f1f7f6" />
+    <title>Smart Hospital</title>
+    <style>
+      :root {
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #143b3c;
+        background: #f1f7f6;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        min-height: 100vh;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: radial-gradient(ellipse at top, #d9eeeb, transparent 62%), #f1f7f6;
+      }
+
+      main {
+        width: min(100%, 760px);
+        padding: clamp(28px, 6vw, 56px);
+        border: 1px solid #dce8e6;
+        border-radius: 28px;
+        background: #fff;
+        box-shadow: 0 24px 70px #173f3d16;
+      }
+
+      .eyebrow {
+        margin: 0 0 10px;
+        color: #18736e;
+        font-size: 13px;
+        font-weight: 750;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+      }
+
+      h1 { margin: 0; font-size: clamp(30px, 5vw, 42px); letter-spacing: -.04em; }
+      .intro { margin: 12px 0 30px; color: #54706f; line-height: 1.65; }
+      .links { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+
+      a {
+        display: flex;
+        min-height: 116px;
+        flex-direction: column;
+        justify-content: center;
+        gap: 7px;
+        padding: 20px;
+        border: 1px solid #dce8e6;
+        border-radius: 18px;
+        color: inherit;
+        text-decoration: none;
+        transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
+      }
+
+      a:hover, a:focus-visible {
+        transform: translateY(-2px);
+        border-color: #16847b;
+        box-shadow: 0 10px 24px #173f3d12;
+        outline: none;
+      }
+
+      a strong { font-size: 19px; }
+      a span { color: #54706f; font-size: 14px; line-height: 1.5; }
+      footer { margin-top: 24px; color: #718583; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow">Smart Hospital</p>
+      <h1>Chọn hệ thống</h1>
+      <p class="intro">Mở ứng dụng phù hợp với vai trò của bạn.</p>
+      <nav class="links" aria-label="Ứng dụng">
+        <a id="patient-link">
+          <strong>Patient App</strong>
+          <span>Dành cho bệnh nhân: đặt lịch và theo dõi lượt khám.</span>
+        </a>
+        <a id="staff-link">
+          <strong>Staff Web</strong>
+          <span>Dành cho nhân viên y tế và bác sĩ. Bác sĩ đăng nhập tại đây.</span>
+        </a>
+      </nav>
+      <footer>Chỉ người dùng có tài khoản hợp lệ mới đăng nhập được.</footer>
+    </main>
+    <script>
+      const host = window.location.hostname || "localhost";
+      document.getElementById("patient-link").href = `http://${host}:5173`;
+      document.getElementById("staff-link").href = `http://${host}:5174`;
+    </script>
+  </body>
+</html>

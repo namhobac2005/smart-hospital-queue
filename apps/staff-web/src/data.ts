@@ -15,19 +15,22 @@ export type MedicalRecord = {
 // SERVICE_REQUESTS + LAB_RESULTS. Status is derived from the timestamps (see orderStatus).
 export type ServiceRequest = {
   id: string
+  serviceTypeId?: string
   type: "LAB" | "IMAGING"
   name: string
   room: string
+  ticketNum?: string
   startAt: number
   readyAt: number
   resultSummary: string
   resultDetail?: string
+  status?: OrderStatus
 }
 
 export type OrderStatus = "ORDERED" | "IN_PROGRESS" | "COMPLETED"
 
 export const orderStatus = (o: ServiceRequest, now: number): OrderStatus =>
-  now >= o.readyAt ? "COMPLETED" : now >= o.startAt ? "IN_PROGRESS" : "ORDERED"
+  o.status ?? (now >= o.readyAt ? "COMPLETED" : now >= o.startAt ? "IN_PROGRESS" : "ORDERED")
 
 export type Patient = {
   id: string
@@ -35,6 +38,7 @@ export type Patient = {
   name: string
   birthYear: number
   priority?: boolean
+  priorityReason?: "ELDERLY" | "PREGNANT" | "CHILD" | "STAFF"
   status: QStatus
   updatedAt?: string
   transferredFrom?: string
@@ -51,6 +55,7 @@ export type Patient = {
   // epoch ms — drive the "Đã gọi … trước" label and the live exam timer
   calledAt?: number
   startedAt?: number
+  examDurationSeconds?: number
   callCount: number;
 }
 
@@ -58,6 +63,7 @@ export type Specialty = "Tim mạch" | "Tổng quát"
 
 export type Room = {
   id: string
+  queueId?: string
   name: string
   // Short clinic title used in the department command center, e.g. "Phòng Nội Tim mạch 1"
   title: string
@@ -65,26 +71,29 @@ export type Room = {
   specialty: Specialty
   doctor: string
   // Corridor capacity and daily intake quota
-  maxWaiting: number
-  dailyQuota: number
+  maxWaiting?: number
+  dailyQuota?: number
   closed: boolean
   // Temporarily stop calling new numbers without closing the queue
   paused?: boolean
   patients: Patient[]
 }
 
-export type Role = "admin" | "headnurse" | "nurse" | "doctor" | "patient"
+export type Role = "admin" | "headnurse" | "nurse" | "staff" | "doctor" | "patient"
 
 export type User = {
+  id?: string
   username: string
   password: string
   fullName: string
   role: Role
   room: string | null
-  status: "active" | "locked"
+  status: "active" | "locked" | "pending"
   email: string
   phone: string
   patientCode?: string
+  doctorCode?: string
+  licenseNum?: string
   // dd/mm/yyyy — when the patient record/account was created
   createdAt?: string
 }
@@ -93,6 +102,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   admin: "Quản trị viên",
   headnurse: "Điều dưỡng trưởng",
   nurse: "Điều dưỡng",
+  staff: "Nhân viên",
   doctor: "Bác sĩ",
   patient: "Bệnh nhân",
 }
@@ -380,8 +390,8 @@ export function roomStats(r: Room) {
   const n = (s: QStatus) => r.patients.filter((p) => p.status === s).length
   const waiting = n("waiting")
   const received = r.patients.length
-  const waitPct = Math.round((waiting / r.maxWaiting) * 100)
-  const quotaPct = Math.round((received / r.dailyQuota) * 100)
+  const waitPct = r.maxWaiting ? Math.round((waiting / r.maxWaiting) * 100) : 0
+  const quotaPct = r.dailyQuota ? Math.round((received / r.dailyQuota) * 100) : 0
   const band: LoadBand = waitPct >= 90 ? "red" : waitPct >= 60 ? "orange" : "green"
   const nearFull = quotaPct >= 90
   const triage: Triage = band === "red" ? "overload" : nearFull ? "nearfull" : "available"
@@ -392,7 +402,7 @@ export function roomStats(r: Room) {
     done: n("done"),
     skipped: n("skipped"),
     received,
-    remaining: Math.max(0, r.dailyQuota - received),
+    remaining: r.dailyQuota ? Math.max(0, r.dailyQuota - received) : null,
     waitPct,
     quotaPct,
     band,

@@ -1,19 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, CircleAlert, Lightbulb, MessageSquareText, RotateCw, ShieldCheck, UserPlus } from 'lucide-react'
+import { ArrowLeft, Check, CircleAlert, MessageSquareText, RotateCw, ShieldCheck, UserPlus } from 'lucide-react'
 import { BottomSheet, Button, cx } from '../ui'
 
 export type NewRelative = { name: string; relation: string; cccd: string; bhyt: string; phone: string }
 
 const RELATIONS = ['Bố', 'Mẹ', 'Vợ/Chồng', 'Con', 'Anh/Chị/Em', 'Khác']
-const DEMO_OTP = '123456'
 const RESEND_S = 60
 const MAX_TRIES = 3
 
 type Field = 'name' | 'cccd' | 'bhyt' | 'phone'
 
 const digits = (s: string) => s.replace(/\D/g, '')
-const groupCccd = (s: string) => s.replace(/(\d{3})(\d{3})(\d{3})(\d{3})/, '$1 $2 $3 $4')
-const groupPhone = (s: string) => s.replace(/(\d{4})(\d{3})(\d{3})/, '$1 $2 $3')
 const maskPhone = (s: string) => `${s.slice(0, 2)}•• ••• ${s.slice(-3)}`
 
 function validate(v: Record<Field, string>) {
@@ -88,11 +85,15 @@ function TextField({
 export default function AddRelativeSheet({
   open,
   onClose,
+  onRequestOtp,
+  onVerifyOtp,
   onAdded,
 }: {
   open: boolean
   onClose: () => void
-  onAdded: (r: NewRelative) => void
+  onRequestOtp: (r: NewRelative) => Promise<{ otp_id: string; masked_phone: string }>
+  onVerifyOtp: (otpId: string, code: string) => Promise<void>
+  onAdded: () => Promise<void>
 }) {
   const [step, setStep] = useState<1 | 2>(1)
   const [v, setV] = useState<Record<Field, string>>({ name: '', cccd: '', bhyt: '', phone: '' })
@@ -100,10 +101,14 @@ export default function AddRelativeSheet({
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   const [otp, setOtp] = useState('')
   const [otpError, setOtpError] = useState('')
+  const [requestError, setRequestError] = useState('')
   const [tries, setTries] = useState(0)
   const [seconds, setSeconds] = useState(RESEND_S)
   const [otpFocused, setOtpFocused] = useState(false)
   const [verifying, setVerifying] = useState(false)
+  const [requesting, setRequesting] = useState(false)
+  const [otpId, setOtpId] = useState('')
+  const [maskedPhone, setMaskedPhone] = useState('')
   const refs = useRef<Partial<Record<Field, HTMLInputElement | null>>>({})
   const otpRef = useRef<HTMLInputElement>(null)
 
@@ -127,7 +132,15 @@ export default function AddRelativeSheet({
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }))
   }
 
-  const sendOtp = () => {
+  const relative = (): NewRelative => ({
+    name: v.name.trim().replace(/\s+/g, ' '),
+    relation,
+    cccd: v.cccd,
+    bhyt: v.bhyt,
+    phone: v.phone,
+  })
+
+  const sendOtp = async () => {
     const e = validate(v)
     setErrors(e)
     const first = (['name', 'cccd', 'bhyt', 'phone'] as Field[]).find((k) => e[k])
@@ -135,50 +148,60 @@ export default function AddRelativeSheet({
       refs.current[first]?.focus()
       return
     }
+    setRequesting(true)
+    setRequestError('')
+    try {
+      const response = await onRequestOtp(relative())
+      setOtpId(response.otp_id)
+      setMaskedPhone(response.masked_phone)
+      setOtp('')
+      setOtpError('')
+      setTries(0)
+      setSeconds(RESEND_S)
+      setStep(2)
+      setTimeout(() => otpRef.current?.focus(), 50)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể gửi mã xác minh.'
+      if (step === 1) setRequestError(message)
+      else setOtpError(message)
+    } finally {
+      setRequesting(false)
+    }
+  }
+
+  const resend = async () => {
     setOtp('')
     setOtpError('')
     setTries(0)
     setSeconds(RESEND_S)
-    setStep(2)
-    setTimeout(() => otpRef.current?.focus(), 50)
+    await sendOtp()
   }
 
-  const resend = () => {
-    setOtp('')
-    setOtpError('')
-    setTries(0)
-    setSeconds(RESEND_S)
-    otpRef.current?.focus()
-  }
-
-  const verify = () => {
+  const verify = async () => {
     if (otp.length < 6) {
       setOtpError('Vui lòng nhập đủ 6 chữ số.')
       return
     }
     setVerifying(true)
-    setTimeout(() => {
+    try {
+      await onVerifyOtp(otpId, otp)
+    } catch (error) {
+      const n = tries + 1
+      setTries(n)
+      setOtp('')
+      setOtpError(error instanceof Error ? error.message : 'Không thể xác minh mã.')
+      otpRef.current?.focus()
       setVerifying(false)
-      if (otp !== DEMO_OTP) {
-        const n = tries + 1
-        setTries(n)
-        setOtp('')
-        setOtpError(
-          n >= MAX_TRIES
-            ? 'Bạn đã nhập sai 3 lần. Vui lòng bấm “Gửi lại mã”.'
-            : `Mã OTP chưa đúng. Bạn còn ${MAX_TRIES - n} lần thử.`,
-        )
-        otpRef.current?.focus()
-        return
-      }
-      onAdded({
-        name: v.name.trim().replace(/\s+/g, ' '),
-        relation,
-        cccd: groupCccd(v.cccd),
-        bhyt: v.bhyt,
-        phone: groupPhone(v.phone),
-      })
-    }, 700)
+      return
+    }
+    try {
+      await onAdded()
+      onClose()
+    } catch (error) {
+      setOtpError(error instanceof Error ? error.message : 'Đã xác minh nhưng không thể tải lại hồ sơ')
+    } finally {
+      setVerifying(false)
+    }
   }
 
   const locked = tries >= MAX_TRIES
@@ -191,8 +214,8 @@ export default function AddRelativeSheet({
       description={step === 1 ? 'Bước 1/2 · Thông tin người thân' : 'Bước 2/2 · Xác minh từ điện thoại người thân'}
       footer={
         step === 1 ? (
-          <Button onClick={sendOtp}>
-            <MessageSquareText size={22} aria-hidden="true" /> Gửi mã OTP
+          <Button onClick={() => void sendOtp()} disabled={requesting}>
+            <MessageSquareText size={22} aria-hidden="true" /> {requesting ? 'Đang gửi mã…' : 'Gửi mã OTP'}
           </Button>
         ) : (
           <div className="flex flex-col gap-3">
@@ -219,21 +242,6 @@ export default function AddRelativeSheet({
 
       {step === 1 ? (
         <div className="flex flex-col gap-5">
-          <button
-            type="button"
-            onClick={() => {
-              setV({ name: 'Nguyễn Văn E', cccd: '079065001234', bhyt: 'HT2797901112223', phone: '0987654321' })
-              setRelation('Anh/Chị/Em')
-              setErrors({})
-            }}
-            className="flex items-start gap-3 rounded-2xl border-2 border-dashed border-warn/70 bg-warn-bg px-4 py-3 text-left text-base text-warn hover:border-warn"
-          >
-            <Lightbulb size={22} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <span>
-              <strong className="font-bold">Trải nghiệm nhanh:</strong> Chạm để điền thông tin mẫu
-            </span>
-          </button>
-
           <TextField
             id="name"
             label="Họ và tên"
@@ -303,14 +311,15 @@ export default function AddRelativeSheet({
             onChange={(x) => set('phone', x)}
             inputRef={(el) => (refs.current.phone = el)}
           />
+          {requestError && <p role="alert" className="-mt-3 text-base font-medium text-bad">{requestError}</p>}
         </div>
       ) : (
         <div>
           <div className="flex gap-3 rounded-2xl bg-brand-50 p-4">
             <MessageSquareText size={24} className="mt-0.5 shrink-0 text-brand-800" aria-hidden="true" />
             <p className="text-base text-brand-900">
-              Mã 6 số đã gửi tới điện thoại của <strong>{v.name.trim()}</strong> (
-              <span className="tabular font-bold whitespace-nowrap">{maskPhone(v.phone)}</span>). Nhờ người thân đọc mã cho
+              Mã 6 số đã gửi tới điện thoại đã đăng ký của <strong>{v.name.trim()}</strong> (
+              <span className="tabular font-bold whitespace-nowrap">{maskedPhone || maskPhone(v.phone)}</span>). Nhờ người thân đọc mã cho
               bạn.
             </p>
           </div>
@@ -371,23 +380,13 @@ export default function AddRelativeSheet({
             ) : (
               <button
                 type="button"
-                onClick={resend}
+                onClick={() => void resend()}
+                disabled={requesting}
                 className="inline-flex min-h-12 items-center gap-2 rounded-xl px-2 text-base font-semibold text-brand-800 hover:bg-brand-50"
               >
-                <RotateCw size={20} aria-hidden="true" /> Gửi lại mã
+                <RotateCw size={20} aria-hidden="true" /> {requesting ? 'Đang gửi…' : 'Gửi lại mã'}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setOtp(DEMO_OTP)
-                setOtpError('')
-                setTries(0)
-              }}
-              className="inline-flex min-h-12 items-center gap-2 rounded-full border-2 border-dashed border-warn/70 bg-warn-bg px-4 text-base font-semibold text-warn"
-            >
-              <Lightbulb size={20} aria-hidden="true" /> Mã demo: {DEMO_OTP}
-            </button>
           </div>
 
           <p className="mt-5 flex items-start gap-2 rounded-2xl bg-surface p-3 text-base text-ink-2">

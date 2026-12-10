@@ -69,7 +69,14 @@ export default function QueueSidebar({ patients, shownId, now, onView }: Props) 
       ) : (
         <span className="text-[11.5px] font-medium text-violet-700">Đang chờ KQ</span>
       )
-    return <span className="tabular text-[11.5px] text-muted">Xong {p.updatedAt}</span>
+    return (
+      <span className="tabular text-right text-[11.5px] text-muted">
+        <span className="block">Xong {p.updatedAt}</span>
+        {p.examDurationSeconds != null && (
+          <span className="block">Khám {mmss(p.examDurationSeconds * 1000)}</span>
+        )}
+      </span>
+    )
   }
 
   return (

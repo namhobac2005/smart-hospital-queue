@@ -79,11 +79,13 @@ export const STATUS_META: Record<
   { label: string; cls: string; Icon: typeof Clock3 }
 > = {
   called: { label: 'Đến lượt bạn', cls: 'bg-ok-bg text-ok-ink', Icon: BellRing },
+  in_service: { label: 'Đang khám', cls: 'bg-ok-bg text-ok-ink', Icon: BellRing },
   soon: { label: 'Sắp tới lượt', cls: 'bg-warn-bg text-warn', Icon: Clock3 },
   waiting: { label: 'Đang chờ', cls: 'bg-brand-50 text-brand-800', Icon: Clock3 },
   paused: { label: 'Tạm dừng', cls: 'bg-warn-bg text-warn', Icon: PauseCircle },
   missed: { label: 'Lỡ lượt', cls: 'bg-bad-bg text-bad', Icon: TriangleAlert },
   cancelled: { label: 'Đã hủy', cls: 'bg-bad-bg text-bad', Icon: X },
+  completed: { label: 'Hoàn tất', cls: 'bg-ok-bg text-ok-ink', Icon: CircleCheck },
 }
 
 export function StatusPill({ status, className }: { status: QueueStatus; className?: string }) {

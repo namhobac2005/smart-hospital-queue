@@ -13,10 +13,10 @@ import {
   TriangleAlert,
   Waves,
 } from 'lucide-react'
-import { DOCTORS, VISITS, formatVnd, type Lab } from '../data'
+import { DOCTORS, type Lab, type Visit } from '../data'
 import { Avatar, BottomSheet, cx } from '../ui'
 
-const LAB_ICON = { blood: Droplet, ultrasound: Waves, xray: ScanLine, ecg: Activity }
+const LAB_ICON = { blood: Droplet, ultrasound: Waves, xray: ScanLine, ecg: Activity, other: FileText }
 
 function Section({ icon: Icon, title, children }: { icon: typeof FileText; title: string; children: ReactNode }) {
   return (
@@ -32,9 +32,13 @@ function Section({ icon: Icon, title, children }: { icon: typeof FileText; title
   )
 }
 
-export default function HistoryDetail({ visitId, onBack }: { visitId: string; onBack: () => void }) {
-  const v = VISITS.find((x) => x.id === visitId)!
-  const doc = DOCTORS[v.doctorId]
+export default function HistoryDetail({ visit, onBack }: { visit: Visit; onBack: () => void }) {
+  const v = visit
+  const doc = DOCTORS[v.doctorId] ?? {
+    id: v.doctorId,
+    name: v.doctorName ?? 'Bác sĩ',
+    title: v.doctorTitle ?? 'Bác sĩ',
+  }
   const [tab, setTab] = useState<'clinical' | 'para'>('clinical')
   const [lab, setLab] = useState<Lab | null>(null)
 
@@ -65,10 +69,12 @@ export default function HistoryDetail({ visitId, onBack }: { visitId: string; on
             <p className="text-lg font-bold">{doc.name}</p>
             <p className="text-base text-ink-2">{doc.title}</p>
           </div>
-          <div className="text-right">
-            <p className="text-base text-ink-2">Viện phí</p>
-            <p className="tabular text-lg font-bold">{formatVnd(v.fee)}</p>
-          </div>
+          {v.fee > 0 && (
+            <div className="text-right">
+              <p className="text-base text-ink-2">Viện phí</p>
+              <p className="tabular text-lg font-bold">{v.fee.toLocaleString('vi-VN')}đ</p>
+            </div>
+          )}
         </div>
       </header>
 
@@ -100,27 +106,45 @@ export default function HistoryDetail({ visitId, onBack }: { visitId: string; on
       <div className="mt-4 px-5">
         {tab === 'clinical' ? (
           <div id="panel-clinical" role="tabpanel" aria-labelledby="tab-clinical" className="flex animate-fade-in flex-col gap-3">
-            <Section icon={ClipboardList} title="Triệu chứng ban đầu">
-              <ul className="flex flex-col gap-1.5">
-                {v.symptoms.map((s) => (
-                  <li key={s} className="flex gap-2.5">
-                    <span className="mt-[11px] size-2 shrink-0 rounded-full bg-brand-700" aria-hidden="true" />
-                    {s}
-                  </li>
-                ))}
-              </ul>
-            </Section>
-            <Section icon={FileText} title="Kết luận chẩn đoán">
-              <p className="font-semibold">{v.conclusion}</p>
-              <p className="mt-2 text-base text-ink-2">
-                Mã ICD-10: <span className="tabular font-semibold text-ink">{v.icd}</span>
+            {v.symptoms.length > 0 && (
+              <Section icon={ClipboardList} title="Triệu chứng ban đầu">
+                <ul className="flex flex-col gap-1.5">
+                  {v.symptoms.map((symptom) => (
+                    <li key={symptom} className="flex gap-2.5">
+                      <span className="mt-[11px] size-2 shrink-0 rounded-full bg-brand-700" aria-hidden="true" />
+                      {symptom}
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            )}
+            {v.conclusion && (
+              <Section icon={FileText} title="Kết luận chẩn đoán">
+                <p className="font-semibold">{v.conclusion}</p>
+                {v.icd && (
+                  <p className="mt-2 text-base text-ink-2">
+                    Mã ICD-10: <span className="tabular font-semibold text-ink">{v.icd}</span>
+                  </p>
+                )}
+              </Section>
+            )}
+            {v.note && (
+              <Section icon={MessageSquareQuote} title="Ghi nhận khám lâm sàng">
+                <blockquote className="rounded-2xl border-l-4 border-brand-700 bg-brand-50 px-4 py-3 text-brand-900">
+                  {v.note}
+                </blockquote>
+              </Section>
+            )}
+            {v.intakeNote && (
+              <Section icon={ClipboardList} title="Ghi chú tiếp nhận">
+                <p>{v.intakeNote}</p>
+              </Section>
+            )}
+            {!v.symptoms.length && !v.conclusion && !v.note && !v.intakeNote && (
+              <p className="rounded-3xl bg-surface px-5 py-6 text-center text-base text-ink-2">
+                Chưa có ghi chú lâm sàng cho lần khám này.
               </p>
-            </Section>
-            <Section icon={MessageSquareQuote} title="Ghi chú của bác sĩ">
-              <blockquote className="rounded-2xl border-l-4 border-brand-700 bg-brand-50 px-4 py-3 text-brand-900">
-                {v.note}
-              </blockquote>
-            </Section>
+            )}
           </div>
         ) : (
           <div id="panel-para" role="tabpanel" aria-labelledby="tab-para" className="animate-fade-in">
@@ -128,6 +152,7 @@ export default function HistoryDetail({ visitId, onBack }: { visitId: string; on
             <ul className="flex flex-col gap-3">
               {v.labs.map((l) => {
                 const Icon = LAB_ICON[l.kind]
+                const ResultIcon = l.normal === true ? CircleCheck : l.normal === false ? TriangleAlert : FileText
                 return (
                   <li key={l.id}>
                     <button
@@ -144,14 +169,10 @@ export default function HistoryDetail({ visitId, onBack }: { visitId: string; on
                         <span
                           className={cx(
                             'mt-1.5 flex items-start gap-1.5 text-base font-semibold',
-                            l.normal ? 'text-ok-ink' : 'text-warn',
+                            l.normal === true ? 'text-ok-ink' : l.normal === false ? 'text-warn' : 'text-ink-2',
                           )}
                         >
-                          {l.normal ? (
-                            <CircleCheck size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <TriangleAlert size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
-                          )}
+                          <ResultIcon size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
                           {l.summary}
                         </span>
                       </span>
@@ -161,6 +182,11 @@ export default function HistoryDetail({ visitId, onBack }: { visitId: string; on
                 )
               })}
             </ul>
+            {v.labs.length === 0 && (
+              <p className="rounded-3xl bg-surface px-5 py-6 text-center text-base text-ink-2">
+                Chưa có kết quả cận lâm sàng được lưu cho lần khám này.
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -168,6 +194,11 @@ export default function HistoryDetail({ visitId, onBack }: { visitId: string; on
       <BottomSheet open={!!lab} onClose={() => setLab(null)} title={lab?.name ?? ''} description={lab?.summary}>
         {lab && (
           <>
+            {lab.detail !== undefined && lab.detail !== null ? (
+              <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-surface p-4 text-sm leading-relaxed text-ink">
+                {JSON.stringify(lab.detail, null, 2)}
+              </pre>
+            ) : lab.rows.length > 0 ? (
             <table className="w-full border-separate border-spacing-0 text-left">
               <caption className="sr-only">Bảng chỉ số {lab.name}</caption>
               <thead>
@@ -199,6 +230,9 @@ export default function HistoryDetail({ visitId, onBack }: { visitId: string; on
                 ))}
               </tbody>
             </table>
+            ) : (
+              <p className="text-base text-ink-2">Chưa có dữ liệu chi tiết cho kết quả này.</p>
+            )}
             <p className="mt-4 text-base text-ink-2">
               Kết quả chỉ mang tính tham khảo. Vui lòng trao đổi với bác sĩ để được giải thích cụ thể.
             </p>

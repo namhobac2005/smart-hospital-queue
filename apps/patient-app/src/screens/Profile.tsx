@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   BellRing,
   CalendarDays,
@@ -16,7 +16,8 @@ import {
   UserPlus,
 } from 'lucide-react'
 import { THEMES, themeVars, type Person } from '../data'
-import { Avatar, BottomSheet, ConfirmDialog, HospitalMark, PageTitle, QrCode, cx } from '../ui'
+import { getNotificationPreference, setNotificationPreference } from '../api'
+import { Avatar, BottomSheet, Button, ConfirmDialog, HospitalMark, PageTitle, QrCode, cx } from '../ui'
 import AddRelativeSheet, { type NewRelative } from './AddRelativeSheet'
 
 function formatBhyt(s: string) {
@@ -30,7 +31,11 @@ export default function Profile({
   people,
   onSwitch,
   onAdd,
+  onRequestOtp,
+  onVerifyOtp,
   onUnlink,
+  onChangePassword,
+  canManageRelatives = false,
   onLogout,
   onToast,
 }: {
@@ -38,16 +43,28 @@ export default function Profile({
   person: Person
   people: Person[]
   onSwitch: (id: string) => void
-  onAdd: (r: NewRelative) => void
-  onUnlink: (id: string) => void
+  onAdd: () => Promise<void>
+  onRequestOtp: (r: NewRelative) => Promise<{ otp_id: string; masked_phone: string }>
+  onVerifyOtp: (otpId: string, code: string) => Promise<void>
+  onUnlink: (id: string) => Promise<void>
+  onChangePassword: (current: string, next: string) => Promise<void>
+  canManageRelatives?: boolean
   onLogout: () => void
   onToast: (m: string) => void
 }) {
-  const [sheet, setSheet] = useState<null | 'qr' | 'add'>(null)
+  const [sheet, setSheet] = useState<null | 'qr' | 'add' | 'password'>(null)
   const [confirm, setConfirm] = useState<null | { kind: 'unlink'; person: Person } | { kind: 'logout' }>(null)
   const [notify, setNotify] = useState(true)
+  const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' })
+  const [savingPassword, setSavingPassword] = useState(false)
   const [copied, setCopied] = useState(false)
   const t = THEMES[person.theme]
+
+  useEffect(() => {
+    getNotificationPreference()
+      .then(({ queue_notifications }) => setNotify(queue_notifications))
+      .catch((error: unknown) => onToast(error instanceof Error ? error.message : 'Không thể tải cài đặt thông báo'))
+  }, [onToast])
 
   const copyBhyt = async () => {
     try {
@@ -196,7 +213,7 @@ export default function Profile({
                     <ChevronRight size={24} className="shrink-0 text-(--t-ink)" aria-hidden="true" />
                   )}
                 </button>
-                {!self && (
+                {!self && canManageRelatives && (
                   <div className="flex items-center justify-between gap-2 border-t border-(--t-200) bg-white/70 py-1 pr-1 pl-4">
                     <span className="text-base text-ink-2">Đã xác minh OTP</span>
                     <button
@@ -212,15 +229,17 @@ export default function Profile({
               </li>
             )
           })}
-          <li>
-            <button
-              type="button"
-              onClick={() => setSheet('add')}
-              className="flex min-h-16 w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-brand-700 text-lg font-semibold text-brand-800 hover:bg-brand-50"
-            >
-              <UserPlus size={24} aria-hidden="true" /> Thêm người thân
-            </button>
-          </li>
+          {canManageRelatives && (
+            <li>
+              <button
+                type="button"
+                onClick={() => setSheet('add')}
+                className="flex min-h-16 w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-brand-700 text-lg font-semibold text-brand-800 hover:bg-brand-50"
+              >
+                <UserPlus size={24} aria-hidden="true" /> Thêm người thân
+              </button>
+            </li>
+          )}
         </ul>
       </section>
 
@@ -235,8 +254,13 @@ export default function Profile({
             role="switch"
             aria-checked={notify}
             onClick={() => {
-              setNotify((n) => !n)
-              onToast(notify ? 'Đã tắt thông báo nhắc gọi số' : 'Đã bật thông báo nhắc gọi số')
+              const next = !notify
+              setNotificationPreference(next)
+                .then(({ queue_notifications }) => {
+                  setNotify(queue_notifications)
+                  onToast(queue_notifications ? 'Đã bật thông báo nhắc gọi số' : 'Đã tắt thông báo nhắc gọi số')
+                })
+                .catch((error: unknown) => onToast(error instanceof Error ? error.message : 'Không thể lưu cài đặt thông báo'))
             }}
             className="flex min-h-[76px] w-full items-center gap-3.5 px-4 py-3 text-left hover:bg-surface/60"
           >
@@ -263,7 +287,7 @@ export default function Profile({
           </button>
           <button
             type="button"
-            onClick={() => onToast('Đã gửi mã OTP đổi mật khẩu tới ' + account.phone)}
+            onClick={() => setSheet('password')}
             className="flex min-h-[72px] w-full items-center gap-3.5 px-4 py-3 text-left hover:bg-surface/60"
           >
             <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-800">
@@ -306,15 +330,68 @@ export default function Profile({
         </div>
       </BottomSheet>
 
-      <AddRelativeSheet
-        open={sheet === 'add'}
-        onClose={() => setSheet(null)}
-        onAdded={(r) => {
-          onAdd(r)
+      <BottomSheet
+        open={sheet === 'password'}
+        onClose={() => {
           setSheet(null)
-          onToast(`Đã xác minh và thêm ${r.name} vào danh sách người thân`)
+          setPasswords({ current: '', next: '', confirm: '' })
         }}
-      />
+        title="Đổi mật khẩu"
+        description="Nhập mật khẩu hiện tại và mật khẩu mới (tối thiểu 8 ký tự)"
+        footer={
+          <Button
+            disabled={savingPassword || passwords.next.length < 8 || passwords.next !== passwords.confirm || !passwords.current}
+            onClick={() => {
+              setSavingPassword(true)
+              onChangePassword(passwords.current, passwords.next)
+                .then(() => {
+                  setSheet(null)
+                  setPasswords({ current: '', next: '', confirm: '' })
+                  onToast('Đã đổi mật khẩu')
+                })
+                .catch((error: unknown) => onToast(error instanceof Error ? error.message : 'Không thể đổi mật khẩu'))
+                .finally(() => setSavingPassword(false))
+            }}
+          >
+            {savingPassword ? 'Đang lưu…' : 'Đổi mật khẩu'}
+          </Button>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          {([
+            ['current', 'Mật khẩu hiện tại'],
+            ['next', 'Mật khẩu mới'],
+            ['confirm', 'Nhập lại mật khẩu mới'],
+          ] as const).map(([key, label]) => (
+            <label key={key} className="block">
+              <span className="text-base font-semibold text-ink">{label}</span>
+              <input
+                type="password"
+                autoComplete={key === 'current' ? 'current-password' : 'new-password'}
+                value={passwords[key]}
+                onChange={(event) => setPasswords((value) => ({ ...value, [key]: event.target.value }))}
+                className="mt-2 h-14 w-full rounded-2xl border-2 border-line px-4 text-lg outline-none focus:border-brand-700"
+              />
+            </label>
+          ))}
+          {passwords.confirm && passwords.next !== passwords.confirm && (
+            <p className="text-base font-medium text-bad">Mật khẩu xác nhận chưa khớp.</p>
+          )}
+        </div>
+      </BottomSheet>
+
+      {canManageRelatives && (
+        <AddRelativeSheet
+          open={sheet === 'add'}
+          onClose={() => setSheet(null)}
+          onRequestOtp={onRequestOtp}
+          onVerifyOtp={onVerifyOtp}
+          onAdded={async () => {
+            await onAdd()
+            setSheet(null)
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={confirm?.kind === 'unlink'}
@@ -323,10 +400,14 @@ export default function Profile({
         icon={Unlink}
         tone="danger"
         confirmLabel="Hủy liên kết"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (confirm?.kind === 'unlink') {
-            onUnlink(confirm.person.id)
-            onToast(`Đã hủy liên kết với ${confirm.person.name}`)
+            try {
+              await onUnlink(confirm.person.id)
+              onToast(`Đã hủy liên kết với ${confirm.person.name}`)
+            } catch (error) {
+              onToast(error instanceof Error ? error.message : 'Không thể hủy liên kết')
+            }
           }
           setConfirm(null)
         }}

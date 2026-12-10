@@ -8,15 +8,16 @@ import { Modal, btn, field, fieldLabel } from '../components/ui'
 
 type Props = AdminPageProps & {
   rooms: Room[]
-  onSave: (u: User, original?: string) => void
-  onSetStatus: (username: string, status: User['status'], reason: string) => void
-  onCredentialReset: (username: string, channel: 'email' | 'sms', revoke: boolean) => void
+  onSave: (u: User, original?: string) => Promise<void>
+  onSetStatus: (username: string, status: Exclude<User['status'], 'pending'>, reason: string) => Promise<void>
+  onCredentialReset: (username: string, channel: 'email' | 'sms', revoke: boolean) => Promise<void>
 }
 
 const ROLE_BADGE: Record<Role, string> = {
   admin: 'bg-[#0056b3] text-white',
   headnurse: 'bg-brand-soft text-brand',
   nurse: 'bg-slate-100 text-slate-700',
+  staff: 'bg-slate-100 text-slate-700',
   doctor: 'bg-emerald-50 text-emerald-700',
   patient: 'bg-violet-50 text-violet-700',
 }
@@ -28,7 +29,7 @@ const today = () => {
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
 }
 
-const EMPTY_STAFF: User = { username: '', password: '123', fullName: '', role: 'nurse', room: '101', status: 'active', email: '', phone: '' }
+const EMPTY_STAFF: User = { username: '', password: '', fullName: '', role: 'nurse', room: null, status: 'active', email: '', phone: '' }
 const EMPTY_PATIENT: User = { ...EMPTY_STAFF, role: 'patient', room: null, patientCode: '' }
 
 // Nurses and doctors are assigned to a single clinic room.
@@ -38,7 +39,7 @@ const maskEmail = (e: string) => e.replace(/^(.)[^@]*(@.*)$/, '$1•••$2')
 const maskPhone = (p: string) => p.replace(/\s/g, '').replace(/^(\d{4})\d+(\d{3})$/, '$1 ••• $2')
 
 type PatientRow = { kind: 'account'; user: User } | { kind: 'guardian'; rec: GuardianRecord }
-type Confirm = { user: User; to: User['status'] } | { rec: GuardianRecord; to: GuardianRecord['status'] }
+type Confirm = { user: User; to: Exclude<User['status'], 'pending'> } | { rec: GuardianRecord; to: GuardianRecord['status'] }
 
 function StatusPill({ locked, label }: { locked: boolean; label?: string }) {
   return (
@@ -130,6 +131,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
     form.phone.trim() &&
     !duplicate &&
     (!hasRoom(form.role) || form.room) &&
+    (editing.original || form.role !== 'doctor' || (form.doctorCode?.trim() && form.licenseNum?.trim())) &&
     (form.role !== 'patient' || form.patientCode?.trim())
 
   const lockBtn = (locked: boolean, self: boolean, onClick: () => void, noun = 'tài khoản') => (
@@ -202,7 +204,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                     label="Vai trò"
                     value={role}
                     onChange={setRole}
-                    options={[{ id: 'all', label: 'Tất cả vai trò' }, ...(['admin', 'headnurse', 'nurse', 'doctor'] as Role[]).map((r) => ({ id: r, label: ROLE_LABEL[r] }))]}
+                    options={[{ id: 'all', label: 'Tất cả vai trò' }, ...(['admin', 'headnurse', 'nurse', 'staff', 'doctor'] as Role[]).map((r) => ({ id: r, label: ROLE_LABEL[r] }))]}
                   />
                   <Select
                     label="Khoa"
@@ -242,6 +244,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                   { id: 'all', label: 'Tất cả trạng thái' },
                   { id: 'active', label: 'Hoạt động' },
                   { id: 'locked', label: 'Đã khóa' },
+                  { id: 'pending', label: 'Chờ kích hoạt' },
                 ]}
               />
               {filtersActive && (
@@ -268,7 +271,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                 <tbody>
                   {staff.map((u) => {
                     const self = u.username === currentUser.username
-                    const locked = u.status === 'locked'
+                    const locked = u.status !== 'active'
                     return (
                       <tr key={u.username} className="hover:bg-slate-50">
                         <td className={td}>
@@ -298,7 +301,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                           )}
                         </td>
                         <td className={td}>
-                          <StatusPill locked={locked} />
+                          <StatusPill locked={locked} label={u.status === 'pending' ? 'Chờ kích hoạt' : undefined} />
                         </td>
                         <td className={`${td} py-1.5`}>
                           <div className="flex justify-end gap-0.5">
@@ -311,7 +314,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                             <button title="Khôi phục quyền truy cập" aria-label="Khôi phục quyền truy cập" onClick={() => setResetting(u)} className={`${iconBtn} text-slate-600 hover:bg-amber-50 hover:text-amber-700`}>
                               <KeyRound size={16} />
                             </button>
-                            {lockBtn(locked, self, () => setConfirm({ user: u, to: locked ? 'active' : 'locked' }))}
+                            {u.status !== 'pending' && lockBtn(locked, self, () => setConfirm({ user: u, to: locked ? 'active' : 'locked' }))}
                           </div>
                         </td>
                       </tr>
@@ -338,7 +341,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                 {patients.map((r) => {
                   if (r.kind === 'account') {
                     const u = r.user
-                    const locked = u.status === 'locked'
+                    const locked = u.status !== 'active'
                     return (
                       <tr key={u.username} className="hover:bg-slate-50">
                         <td className={td}>
@@ -364,7 +367,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                         <td className={td}>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded-md bg-brand-soft px-1.5 py-0.5 text-[11.5px] font-semibold text-brand">Có tài khoản</span>
-                            <StatusPill locked={locked} />
+                            <StatusPill locked={locked} label={u.status === 'pending' ? 'Chờ kích hoạt' : undefined} />
                           </div>
                         </td>
                         <td className={`${td} py-1.5`}>
@@ -378,7 +381,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                             <button title="Khôi phục quyền truy cập" aria-label="Khôi phục quyền truy cập" onClick={() => setResetting(u)} className={`${iconBtn} text-slate-600 hover:bg-amber-50 hover:text-amber-700`}>
                               <KeyRound size={16} />
                             </button>
-                            {lockBtn(locked, false, () => setConfirm({ user: u, to: locked ? 'active' : 'locked' }))}
+                            {u.status !== 'pending' && lockBtn(locked, false, () => setConfirm({ user: u, to: locked ? 'active' : 'locked' }))}
                           </div>
                         </td>
                       </tr>
@@ -457,7 +460,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
               <button
                 disabled={!valid}
                 onClick={() => {
-                  onSave(
+                  void onSave(
                     {
                       ...form,
                       username: form.username.trim(),
@@ -467,8 +470,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                       createdAt: form.createdAt ?? (form.role === 'patient' ? today() : undefined),
                     },
                     editing.original,
-                  )
-                  setEditing(null)
+                  ).then(() => setEditing(null)).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Không thể lưu tài khoản'))
                 }}
                 className={`${btn.base} ${btn.primary}`}
               >
@@ -513,7 +515,13 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                 }}
                 className={`${field} disabled:bg-slate-50`}
               >
-                {(['doctor', 'nurse', 'headnurse', 'admin', 'patient'] as Role[]).map((r) => (
+                {(
+                  !editing.original ? ['doctor', 'nurse', 'staff', 'headnurse', 'admin', 'patient'] as Role[]
+                    : form.role === 'patient' ? ['patient'] as Role[]
+                      : form.role === 'doctor' ? ['doctor'] as Role[]
+                        : form.role === 'admin' ? ['admin'] as Role[]
+                          : ['nurse', 'staff', 'headnurse'] as Role[]
+                ).map((r) => (
                   <option key={r} value={r}>
                     {ROLE_LABEL[r]}
                   </option>
@@ -538,6 +546,18 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                   ))}
                 </select>
               </label>
+            )}
+            {form.role === 'doctor' && (
+              <>
+                <label className="block">
+                  <span className={fieldLabel}>Mã bác sĩ</span>
+                  <input value={form.doctorCode ?? ''} onChange={(e) => setForm({ doctorCode: e.target.value })} className={field} />
+                </label>
+                <label className="block">
+                  <span className={fieldLabel}>Số giấy phép hành nghề</span>
+                  <input value={form.licenseNum ?? ''} onChange={(e) => setForm({ licenseNum: e.target.value })} className={field} />
+                </label>
+              </>
             )}
           </div>
           {editing.original && (
@@ -564,18 +584,7 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
                 disabled={!editingRec.guardianName.trim() || !editingRec.guardianPhone.trim()}
                 className={`${btn.base} ${btn.primary}`}
                 onClick={() => {
-                  const o = store.records.find((x) => x.code === editingRec.code)!
-                  const changes = (
-                    [
-                      ['Người giám hộ', 'guardianName'],
-                      ['Quan hệ', 'guardianRelation'],
-                      ['SĐT người giám hộ', 'guardianPhone'],
-                    ] as const
-                  )
-                    .filter(([, key]) => o[key] !== editingRec[key])
-                    .map(([f, key]) => ({ field: f, before: o[key], after: editingRec[key] }))
                   store.saveRecord(editingRec)
-                  if (changes.length) store.log({ action: 'update', entityType: 'Hồ sơ bệnh nhân', entity: editingRec.code, details: 'Cập nhật thông tin người giám hộ', changes })
                   notify(`Đã cập nhật hồ sơ ${editingRec.code}`)
                   setEditingRec(null)
                 }}
@@ -665,8 +674,9 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
               <button
                 className={`${btn.base} ${btn.primary}`}
                 onClick={() => {
-                  onCredentialReset(resetting.username, channel, revoke)
-                  setResetting(null)
+                  void onCredentialReset(resetting.username, channel, revoke)
+                    .then(() => setResetting(null))
+                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Không thể gửi khôi phục truy cập'))
                 }}
               >
                 Gửi yêu cầu khôi phục
@@ -674,7 +684,11 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
             </>
           }
         >
-          <p className="text-[13px] text-slate-700">Quản trị viên không xem hay đặt mật khẩu thay người dùng. Chọn kênh gửi liên kết/mã khôi phục:</p>
+          <p className="text-[13px] text-slate-700">
+            {resetting.status === 'pending'
+              ? 'Tài khoản chưa kích hoạt. Gửi lại liên kết kích hoạt để người dùng tự đặt mật khẩu.'
+              : 'Quản trị viên không xem hay đặt mật khẩu thay người dùng. Chọn kênh gửi liên kết đặt lại:'}
+          </p>
           <div className="mt-3 space-y-2">
             {(
               [
@@ -716,16 +730,14 @@ export default function Accounts({ user: currentUser, users, rooms, store, notif
               <button
                 className={`${btn.base} ${confirm.to === 'locked' ? btn.danger : btn.primary}`}
                 onClick={() => {
-                  if ('user' in confirm) onSetStatus(confirm.user.username, confirm.to, confirm.to === 'locked' ? reason : 'Mở khóa')
+                  if ('user' in confirm) {
+                    void onSetStatus(confirm.user.username, confirm.to, confirm.to === 'locked' ? reason : 'Mở khóa')
+                      .then(() => setConfirm(null))
+                      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Không thể cập nhật trạng thái'))
+                    return
+                  }
                   else {
                     store.saveRecord({ ...confirm.rec, status: confirm.to })
-                    store.log({
-                      action: confirm.to === 'locked' ? 'lock' : 'unlock',
-                      entityType: 'Hồ sơ bệnh nhân',
-                      entity: confirm.rec.code,
-                      details: confirm.to === 'locked' ? `Khóa hồ sơ · ${reason}` : 'Mở khóa hồ sơ',
-                      changes: [{ field: 'Trạng thái', before: confirm.rec.status === 'locked' ? 'Đã khóa' : 'Hoạt động', after: confirm.to === 'locked' ? 'Đã khóa' : 'Hoạt động' }],
-                    })
                     notify(`${confirm.to === 'locked' ? 'Đã khóa' : 'Đã mở khóa'} hồ sơ ${confirm.rec.code}`)
                   }
                   setConfirm(null)

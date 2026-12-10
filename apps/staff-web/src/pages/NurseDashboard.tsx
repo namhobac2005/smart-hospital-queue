@@ -11,14 +11,12 @@ type Props = {
   room: Room
   onUpdateRoom: (roomId: string, fn: (r: Room) => Room) => void
   onToggleClosed: (roomId: string) => void
+  onCallNext: (roomId: string) => Promise<void>
   notify: (msg: string) => void
   onLogout: () => void
 }
 
 type Confirm = { kind: 'close' } | { kind: 'exception' | 'cancel'; p: Patient }
-
-// Demo: surface the undo toast for the most recent completion once per session.
-let introShown = false
 
 function Kpi({
   label,
@@ -115,7 +113,7 @@ function QueueMenu({ paused, onPause, onClose }: { paused: boolean; onPause: () 
   )
 }
 
-export default function NurseDashboard({ user, room, onUpdateRoom, onToggleClosed, notify, onLogout }: Props) {
+export default function NurseDashboard({ user, room, onUpdateRoom, onToggleClosed, onCallNext, notify, onLogout }: Props) {
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [undo, setUndo] = useState<(UndoState & { snapshot: Patient[] }) | null>(null)
   const [showCalledList, setShowCalledList] = useState(false)
@@ -123,6 +121,7 @@ export default function NurseDashboard({ user, room, onUpdateRoom, onToggleClose
   const [searchCalled, setSearchCalled] = useState('')
   const [searchWaiting, setSearchWaiting] = useState('')
   const [now, setNow] = useState(Date.now())
+  const [callingNext, setCallingNext] = useState(false)
 
   const [exceptionPatient, setExceptionPatient] = useState<Patient | null>(null)
   const MAX_ROOM_CAPACITY = 3; // for CLS
@@ -150,10 +149,8 @@ export default function NurseDashboard({ user, room, onUpdateRoom, onToggleClose
   const inService = by('inroom')
   const done = by('done')
   const next = waiting[0]
-  const canCall = !room.closed && !room.paused
+  const canCall = !room.closed && !room.paused && !callingNext
   const received = ps.length
-  const QUOTA = room.dailyQuota
-  const pct = Math.round((received / QUOTA) * 100)
   // const callCount = 0
 
   const setPatients = (fn: (ps: Patient[]) => Patient[]) => onUpdateRoom(room.id, (r) => ({ ...r, patients: fn(r.patients) }))
@@ -163,23 +160,6 @@ export default function NurseDashboard({ user, room, onUpdateRoom, onToggleClose
     setUndo({ key: Date.now(), message, snapshot: ps })
     change()
   }
-
-  useEffect(() => {
-    if (introShown) return
-    introShown = true
-    const last = ps.find((p) => p.order === 1008 && p.status === 'done')
-    if (!last) return
-    // Undo restores the state just before STT 1008 finished: 1008 in room, 1009 still waiting at the door.
-    const snapshot = ps.map((p) =>
-      p.id === last.id
-        ? { ...p, status: 'inroom' as const, startedAt: Date.now() - 6 * 60_000 }
-        : p.status === 'inroom'
-          ? { ...p, status: 'called' as const, startedAt: undefined, calledAt: Date.now() - 60_000 }
-          : p,
-    )
-    setUndo({ key: Date.now(), message: `Đã hoàn tất khám cho STT ${last.order} - ${last.name}`, snapshot })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   const completePatient = (p: Patient) => {
     withUndo(
@@ -299,20 +279,12 @@ export default function NurseDashboard({ user, room, onUpdateRoom, onToggleClose
             accent={{ bar: 'bg-emerald-500', soft: 'bg-emerald-50', text: 'text-emerald-700' }}
           />
           <Kpi
-            label="Tiến độ định mức"
-            value={
-              <>
-                {received} <span className="text-[18px] font-semibold text-slate-400">/ {QUOTA}</span>
-              </>
-            }
-            sub={`Đã khám xong: ${done.length} · Đã nhận: ${pct}%`}
+            label="Đã tiếp nhận hôm nay"
+            value={received}
+            sub={`Đã khám xong: ${done.length} · Chưa cấu hình định mức`}
             icon={<Activity size={17} />}
             accent={{ bar: 'bg-teal-500', soft: 'bg-teal-50', text: 'text-teal-700' }}
-          >
-            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
-              <div className="h-full rounded-full bg-teal-500 transition-all" style={{ width: `${Math.min(100, pct)}%` }} />
-            </div>
-          </Kpi>
+          />
         </div>
 
         <div className="top-[76px] z-10 -mx-2 bg-canvas px-2 py-1 [@media(min-height:960px)]:sticky">
@@ -336,8 +308,13 @@ export default function NurseDashboard({ user, room, onUpdateRoom, onToggleClose
               )
             }
             onCallNext={(p) => {
-              callPatient(p, p.id === exceptionPatient?.id ? 'Đã gọi ưu tiên ngoại lệ' : 'Đã gọi')
-              if (p.id === exceptionPatient?.id) setExceptionPatient(null)
+              if (p.id === exceptionPatient?.id) {
+                callPatient(p, 'Đã gọi ưu tiên ngoại lệ')
+                setExceptionPatient(null)
+              } else {
+                setCallingNext(true)
+                void onCallNext(room.id).finally(() => setCallingNext(false))
+              }
             }}
             onShowCalledList={() => setShowCalledList(true)}
           />
@@ -517,7 +494,7 @@ export default function NurseDashboard({ user, room, onUpdateRoom, onToggleClose
                       <tr key={p.id} className={`relative border-b border-line hover:bg-slate-50 ${isHighLighted ? 'bg-red-50 hover:bg-red-100' : ''}`}>
                         <td className="px-2 py-3 font-bold text-ink">{p.order}</td>
                         <td className="px-2 py-3 font-semibold">
-                          {p.name} {p.priority && <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">ƯU TIÊN</span>}
+                          {p.name} {p.priority && <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">{p.priorityReason === 'PREGNANT' ? 'PHỤ NỮ MANG THAI' : p.priorityReason === 'CHILD' ? 'TRẺ NHỎ' : p.priorityReason === 'ELDERLY' ? 'NGƯỜI CAO TUỔI' : 'ƯU TIÊN'}</span>}
                         </td>
                         <td className="px-2 py-3 text-muted">{p.id} - {p.birthYear || '19XX'}</td> 
                         <td className="px-2 py-3">

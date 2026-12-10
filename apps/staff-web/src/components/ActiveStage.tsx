@@ -40,9 +40,15 @@ export const getCooldownTime = (callCount: number, isPriority: boolean) => {
 
 export function PriorityBadge({ p }: { p: Patient }) {
   if (!p.priority && !p.urgent) return null
+  const reason = {
+    ELDERLY: 'Người cao tuổi',
+    PREGNANT: 'Phụ nữ mang thai',
+    CHILD: 'Trẻ nhỏ',
+    STAFF: 'Ưu tiên khác',
+  }[p.priorityReason ?? 'STAFF']
   return (
     <span className="inline-flex items-center rounded-md bg-red-600 px-2 py-0.5 text-[11px] font-bold tracking-wide text-white">
-      ƯU TIÊN
+      {p.urgent ? 'ƯU TIÊN KHẨN' : reason}
     </span>
   )
 }
@@ -66,7 +72,7 @@ function StageLabel({ dot, children, extra, onClick }: { dot: string; children: 
   )
 }
 
-function Identity({ p, tone, lockTimeLeft }: { p: Patient; tone: 'green' | 'orange'; lockTimeLeft?: number }) {
+function Identity({ p, tone }: { p: Patient; tone: 'green' | 'orange' }) {
   return (
     <div className="flex items-center gap-4">
       <div
@@ -86,11 +92,6 @@ function Identity({ p, tone, lockTimeLeft }: { p: Patient; tone: 'green' | 'oran
         </div>
         <div className="tabular mt-1 text-[14px] font-medium text-muted flex items-center gap-2">
           <span>{p.id} · {p.birthYear}</span>
-          {lockTimeLeft !== undefined && lockTimeLeft > 0 && (
-            <span className=" rounded bg-blue-100 px-2 py-0.5 text-[12px] font-bold text-blue-700 ring-1 ring-blue-200">
-              Tự động chuyển sau {Math.ceil(lockTimeLeft / 1000)}s
-            </span>
-          )}
         </div>
       </div>
     </div>
@@ -125,44 +126,13 @@ export default function ActiveStage(props: Props) {
   const getTargetCall = (): Patient | undefined => {
     if (exceptionPatient) return exceptionPatient;
 
-    // 1. Khóa hiển thị (Lock duration): Vừa gọi ai đó, giữ thẻ trên màn hình 7s (hoặc 10s nếu ưu tiên)
-    const recentCalled = [...called].sort((a,b) => (b.calledAt || 0) - (a.calledAt || 0))[0];
-    if (recentCalled && recentCalled.calledAt) {
-      const isPriority = recentCalled.priority || recentCalled.urgent;
-      const LOCK_DURATION = isPriority ? 10000 : 7000;
-      if (now - recentCalled.calledAt < LOCK_DURATION) {
-        return recentCalled;
-      }
-    }
-
-    // 2. Kiểm tra thẻ đang ghim: Chỉ giữ ghim nếu bệnh nhân ĐÃ SẴN SÀNG ĐỂ GỌI 
-    // (Thời gian chờ gọi lại Cooldown <= 0, hoặc là người mới hoàn toàn trong hàng đợi)
     if (pinnedTargetId) {
       const pinnedInCalled = called.find(p => p.id === pinnedTargetId);
-      if (pinnedInCalled) {
-        const cdTime = getCooldownTime(pinnedInCalled.callCount || 1, !!(pinnedInCalled.priority || pinnedInCalled.urgent));
-        // Đang là người đã gọi: Chỉ giữ lại trên thẻ nếu Cooldown đã đếm ngược xong
-        if (pinnedInCalled.calledAt && (now - pinnedInCalled.calledAt) >= cdTime) {
-          return pinnedInCalled; 
-        }
-      } else if (next && next.id === pinnedTargetId) {
-        // Đang là người trong hàng chờ: Luôn giữ nguyên không đổi cho đến khi bị bấm gọi
-        return next; 
-      }
+      if (pinnedInCalled) return pinnedInCalled;
+      if (next && next.id === pinnedTargetId) return next;
     }
 
-    // 3. Nếu người đang ghim không hợp lệ    
-    // Ưu tiên 1: Tìm người đầu tiên trong danh sách đã gọi mà Cooldown đã về 0
-    const eligibleRecall = called.find(p => {
-      if (!p.calledAt) return false;
-      const cdTime = getCooldownTime(p.callCount || 1, !!(p.priority || p.urgent));
-      return (now - p.calledAt) >= cdTime;
-    });
-
-    if (eligibleRecall) return eligibleRecall;
-
-    // Ưu tiên 2: Không có ai trong danh sách đã gọi cần gọi lại -> Lấy người đầu tiên trong hàng chờ
-    return next;
+    return called[0] ?? next;
   };
 
   const targetCall = getTargetCall();
@@ -179,15 +149,6 @@ export default function ActiveStage(props: Props) {
   const isTargetAlreadyCalled = targetCall && called.some(p => p.id === targetCall.id);
   const targetIsPriority = !!(targetCall?.priority || targetCall?.urgent);
   
-  // Tính toán đếm ngược thẻ (7s cho BN thường, 10s cho BN ưu tiên)
-  let lockTimeLeft = 0;
-  if (targetCall && targetCall.calledAt && isTargetAlreadyCalled && targetCall.id !== exceptionPatient?.id) {
-    const LOCK_DURATION = targetIsPriority ? 10000 : 7000;
-    const timeSinceCalled = now - targetCall.calledAt;
-    if (timeSinceCalled < LOCK_DURATION) {
-      lockTimeLeft = LOCK_DURATION - timeSinceCalled;
-    }
-  }
   // Tính toán thời gian cho UI
   const cdTime = targetCall ? getCooldownTime(targetCall.callCount || 0, targetIsPriority) : 10000;
   const elapsed = targetCall?.calledAt ? now - targetCall.calledAt : 0;
@@ -267,7 +228,7 @@ export default function ActiveStage(props: Props) {
           </div>
           <div className="mt-4 flex flex-1 items-center">
             {targetCall ? (
-              <Identity p={targetCall} tone="orange" lockTimeLeft={lockTimeLeft} />
+              <Identity p={targetCall} tone="orange" />
             ) : (
               <Empty icon={<Megaphone size={24} />} title="Không có bệnh nhân tiếp theo" hint="Hàng chờ đang trống" />
             )}

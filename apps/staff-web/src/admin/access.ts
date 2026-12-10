@@ -42,6 +42,7 @@ export const ROLE_META: Record<Role, { userType: 'Nhân viên' | 'Bệnh nhân';
   admin: { userType: 'Nhân viên', scope: 'Toàn viện', description: 'Quản trị hệ thống, tài khoản, cấu hình và báo cáo toàn viện.', system: true },
   headnurse: { userType: 'Nhân viên', scope: 'Toàn khoa (Khoa Nội)', description: 'Điều phối hàng đợi giữa các phòng khám trong khoa.' },
   nurse: { userType: 'Nhân viên', scope: 'Phòng được phân công', description: 'Gọi số, tiếp nhận và cập nhật trạng thái hàng đợi tại phòng.' },
+  staff: { userType: 'Nhân viên', scope: 'Theo phân công', description: 'Truy cập bảng vận hành dành cho nhân viên.' },
   doctor: { userType: 'Nhân viên', scope: 'Phòng được phân công', description: 'Khám bệnh, ghi bệnh án và chỉ định cận lâm sàng.' },
   patient: { userType: 'Bệnh nhân', scope: 'Hồ sơ cá nhân', description: 'Lấy số và theo dõi lượt khám qua ứng dụng di động. Không truy cập cổng nhân viên.' },
 }
@@ -61,6 +62,7 @@ export const INITIAL_PERMISSIONS: Permissions = {
     config: ['view'],
   },
   nurse: { ...none(), queue_board: ['view', 'edit'], queue_coord: ['view'] },
+  staff: { ...none(), queue_board: ['view'], queue_coord: ['view'] },
   doctor: { ...none(), queue_board: ['view'], emr: ['view', 'create', 'edit'], cls: ['view', 'create', 'edit'] },
   patient: none(),
 }

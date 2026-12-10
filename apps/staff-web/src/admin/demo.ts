@@ -4,9 +4,9 @@
 export const DEMO_SNAPSHOT = '09:42'
 const SNAP_FRACTION_OF_LAST_BIN = 42 / 60
 
-export type DeptId = 'noi' | 'ngoai' | 'nhi'
+export type DeptId = string
 export type RangeId = 'today' | 'yesterday' | '7d' | '30d'
-export type ServiceId = 'bhyt' | 'dv' | 'tk'
+export type ServiceId = string
 export type ClinicState = 'ok' | 'watch' | 'over' | 'paused'
 
 export const RANGES: { id: RangeId; label: string; days: number }[] = [
@@ -360,7 +360,7 @@ export function snapshotOf(id: string) {
   return TODAY[id]
 }
 
-export const deptName = (id: DeptId) => DEPARTMENTS.find((d) => d.id === id)!.name
+export const deptName = (id: DeptId) => DEPARTMENTS.find((d) => d.id === id)?.name ?? id
 
 // Waiting entries for the clinic drawer — elapsed time is measured from check-in to the snapshot, not an estimate.
 export function waitingEntries(c: ClinicCfg) {

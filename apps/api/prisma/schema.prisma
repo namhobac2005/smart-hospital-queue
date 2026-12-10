@@ -1,0 +1,440 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model appointments {
+  apm_id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scheduled_at  DateTime       @db.Timestamptz(6)
+  note          String?
+  patient_id    String         @db.Uuid
+  doctor_id     String         @db.Uuid
+  booked_by     String         @db.Uuid
+  status        String         @default("SCHEDULED") @db.VarChar(15)
+  created_at    DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime       @default(now()) @db.Timestamptz(6)
+  users         users          @relation(fields: [booked_by], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  doctors       doctors        @relation(fields: [doctor_id], references: [doctor_id], onDelete: NoAction, onUpdate: NoAction)
+  patients      patients       @relation(fields: [patient_id], references: [patient_id], onDelete: NoAction, onUpdate: NoAction)
+  registrations registrations?
+
+  @@unique([apm_id, patient_id], map: "uq_appointments_id_patient")
+  @@index([doctor_id, scheduled_at], map: "idx_appointments_doctor")
+  @@index([patient_id], map: "idx_appointments_patient")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model audit_logs {
+  log_id      String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  action      String   @db.VarChar(20)
+  entity_type String   @db.VarChar(50)
+  entity_id   String   @db.Uuid
+  old_value   Json?
+  new_value   Json?
+  user_id     String?  @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  users       users?   @relation(fields: [user_id], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([created_at], map: "idx_audit_logs_created")
+  @@index([entity_type, entity_id], map: "idx_audit_logs_entity")
+  @@index([user_id], map: "idx_audit_logs_user")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model clinic_service_types {
+  clinic_id       String        @db.Uuid
+  service_type_id String        @db.Uuid
+  clinics         clinics       @relation(fields: [clinic_id], references: [clinic_id], onDelete: NoAction, onUpdate: NoAction)
+  service_types   service_types @relation(fields: [service_type_id], references: [service_type_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([clinic_id, service_type_id])
+  @@index([service_type_id], map: "idx_clinic_service_types_stype")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model clinics {
+  clinic_id            String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  dept_id              String                 @db.Uuid
+  code                 String                 @unique @db.VarChar(20)
+  name                 String                 @db.VarChar(100)
+  type                 String                 @db.VarChar(15)
+  location             String?                @db.VarChar(100)
+  status               String                 @default("ACTIVE") @db.VarChar(10)
+  created_at           DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime               @default(now()) @db.Timestamptz(6)
+  clinic_service_types clinic_service_types[]
+  departments          departments            @relation(fields: [dept_id], references: [dept_id], onDelete: NoAction, onUpdate: NoAction)
+  doctors              doctors[]
+  queues               queues[]
+  staffs               staff[]
+
+  @@index([dept_id], map: "idx_clinics_dept")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model departments {
+  dept_id     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String    @unique @db.VarChar(20)
+  name        String    @db.VarChar(100)
+  description String?
+  status      String    @default("ACTIVE") @db.VarChar(10)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime  @default(now()) @db.Timestamptz(6)
+  clinics     clinics[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model doctors {
+  doctor_id                                String            @id @db.Uuid
+  user_type                                String            @default("DOCTOR") @db.VarChar(10)
+  code                                     String            @unique @db.VarChar(30)
+  specialization                           String?           @db.VarChar(100)
+  license_num                              String            @unique @db.VarChar(50)
+  clinic_id                                String            @db.Uuid
+  created_at                               DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at                               DateTime          @default(now()) @db.Timestamptz(6)
+  appointments                             appointments[]
+  clinics                                  clinics           @relation(fields: [clinic_id], references: [clinic_id], onDelete: NoAction, onUpdate: NoAction)
+  users_doctors_doctor_idTousers           users             @relation("doctors_doctor_idTousers", fields: [doctor_id], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  users_doctors_doctor_id_user_typeTousers users             @relation("doctors_doctor_id_user_typeTousers", fields: [doctor_id, user_type], references: [user_id, user_type], onDelete: NoAction, onUpdate: NoAction, map: "fk_doctors_user_type")
+  medical_records                          medical_records[]
+  registrations                            registrations[]
+
+  @@unique([doctor_id, user_type])
+  @@index([clinic_id], map: "idx_doctors_clinic")
+}
+
+/// This table contains check constraints and requires additional setup for migrations.
+/// Supabase constrains user_type to STAFF.
+model staff {
+  staff_id                              String   @id @db.Uuid
+  user_type                             String   @default("STAFF") @db.VarChar(10)
+  clinic_id                             String?  @db.Uuid
+  created_at                            DateTime @default(now()) @db.Timestamptz(6)
+  updated_at                            DateTime @default(now()) @db.Timestamptz(6)
+  clinics                               clinics? @relation(fields: [clinic_id], references: [clinic_id], onDelete: NoAction, onUpdate: NoAction, map: "staff_clinic_id_fkey")
+  users_staff_staff_idTousers           users    @relation("staff_staff_idTousers", fields: [staff_id], references: [user_id], onDelete: NoAction, onUpdate: NoAction, map: "staff_staff_id_fkey")
+  users_staff_staff_id_user_typeTousers users    @relation("staff_staff_id_user_typeTousers", fields: [staff_id, user_type], references: [user_id, user_type], onDelete: NoAction, onUpdate: NoAction, map: "fk_staff_user_type")
+
+  @@index([clinic_id], map: "idx_staff_clinic")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model lab_results {
+  lab_result_id    String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  service_req_id   String           @unique @db.Uuid
+  patient_id       String           @db.Uuid
+  category         String           @db.VarChar(15)
+  performed_by     String?          @db.Uuid
+  result_summary   String?
+  result_detail    Json?
+  result_at        DateTime?        @db.Timestamptz(6)
+  created_at       DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime         @default(now()) @db.Timestamptz(6)
+  service_requests service_requests @relation(fields: [service_req_id, patient_id, category], references: [service_req_id, patient_id, category], onDelete: NoAction, onUpdate: NoAction, map: "fk_lr_service_request")
+  users            users?           @relation(fields: [performed_by], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([service_req_id, patient_id, category])
+  @@index([patient_id], map: "idx_lab_results_patient")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model medical_records {
+  medical_record_id String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  service_req_id    String           @unique @db.Uuid
+  patient_id        String           @db.Uuid
+  category          String           @default("CONSULTATION") @db.VarChar(15)
+  doctor_id         String           @db.Uuid
+  chief_complaint   String?
+  examination_note  String?
+  diagnosis_text    String?
+  created_at        DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime         @default(now()) @db.Timestamptz(6)
+  service_requests  service_requests @relation(fields: [service_req_id, patient_id, category], references: [service_req_id, patient_id, category], onDelete: NoAction, onUpdate: NoAction, map: "fk_mr_service_request")
+  doctors           doctors          @relation(fields: [doctor_id], references: [doctor_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([service_req_id, patient_id, category])
+  @@index([doctor_id], map: "idx_medical_records_doctor")
+  @@index([patient_id], map: "idx_medical_records_patient")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model patient_guardians {
+  guardian_id      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  guardian_user_id String    @db.Uuid
+  patient_id       String    @db.Uuid
+  relationship     String    @db.VarChar(20)
+  is_primary       Boolean   @default(false)
+  revoked_at       DateTime? @db.Timestamptz(6)
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  users            users     @relation(fields: [guardian_user_id], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  patients         patients  @relation(fields: [patient_id], references: [patient_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([guardian_user_id], map: "idx_patient_guardians_guardian")
+  @@index([patient_id], map: "idx_patient_guardians_patient")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model patients {
+  patient_id                                 String              @id @db.Uuid
+  user_type                                  String              @default("PATIENT") @db.VarChar(10)
+  code                                       String              @unique @db.VarChar(30)
+  insurance_num                              String?             @unique @db.VarChar(30)
+  created_at                                 DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at                                 DateTime            @default(now()) @db.Timestamptz(6)
+  appointments                               appointments[]
+  patient_guardians                          patient_guardians[]
+  users_patients_patient_id_user_typeTousers users               @relation("patients_patient_id_user_typeTousers", fields: [patient_id, user_type], references: [user_id, user_type], onDelete: NoAction, onUpdate: NoAction, map: "fk_patients_user_type")
+  users_patients_patient_idTousers           users               @relation("patients_patient_idTousers", fields: [patient_id], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  registrations                              registrations[]
+
+  @@unique([patient_id, user_type])
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model permissions {
+  permission_id    String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code             String             @unique @db.VarChar(50)
+  description      String?
+  created_at       DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime           @default(now()) @db.Timestamptz(6)
+  role_permissions role_permissions[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model queue_entries {
+  q_entry_id                   String                         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  queue_id                     String                         @db.Uuid
+  service_req_id               String                         @db.Uuid
+  patient_id                   String                         @db.Uuid
+  display_name                 String                         @db.VarChar(150)
+  ticket_num                   String                         @db.VarChar(10)
+  priority                     Int                            @default(0)
+  status                       String                         @default("WAITING") @db.VarChar(15)
+  check_in_at                  DateTime                       @default(now()) @db.Timestamptz(6)
+  called_at                    DateTime?                      @db.Timestamptz(6)
+  started_at                   DateTime?                      @db.Timestamptz(6)
+  completed_at                 DateTime?                      @db.Timestamptz(6)
+  created_at                   DateTime                       @default(now()) @db.Timestamptz(6)
+  updated_at                   DateTime                       @default(now()) @db.Timestamptz(6)
+  service_requests             service_requests               @relation(fields: [service_req_id, patient_id], references: [service_req_id, patient_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_qe_service_request")
+  queues                       queues                         @relation(fields: [queue_id], references: [queue_id], onDelete: NoAction, onUpdate: NoAction)
+  queue_entry_status_histories queue_entry_status_histories[]
+
+  @@unique([queue_id, ticket_num], map: "uq_qe_queue_ticket")
+  @@index([patient_id], map: "idx_queue_entries_patient")
+  @@index([service_req_id], map: "idx_queue_entries_service_req")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model queue_entry_status_histories {
+  q_e_status_id String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  q_entry_id    String        @db.Uuid
+  from_status   String?       @db.VarChar(15)
+  status        String        @db.VarChar(15)
+  changed_at    DateTime      @default(now()) @db.Timestamptz(6)
+  changed_by    String?       @db.Uuid
+  note          String?
+  users         users?        @relation(fields: [changed_by], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  queue_entries queue_entries @relation(fields: [q_entry_id], references: [q_entry_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([q_entry_id, changed_at], map: "idx_queue_entry_status_hist")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model queue_status_histories {
+  q_status_id String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  queue_id    String   @db.Uuid
+  status      String   @db.VarChar(10)
+  changed_at  DateTime @default(now()) @db.Timestamptz(6)
+  changed_by  String?  @db.Uuid
+  note        String?
+  users       users?   @relation(fields: [changed_by], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  queues      queues   @relation(fields: [queue_id], references: [queue_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([queue_id, changed_at], map: "idx_queue_status_hist_queue")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model queues {
+  queue_id               String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  queue_date             DateTime                 @db.Date
+  clinic_id              String                   @db.Uuid
+  status                 String                   @default("OPEN") @db.VarChar(10)
+  last_ticket_seq        Int                      @default(0)
+  created_at             DateTime                 @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime                 @default(now()) @db.Timestamptz(6)
+  queue_entries          queue_entries[]
+  queue_status_histories queue_status_histories[]
+  clinics                clinics                  @relation(fields: [clinic_id], references: [clinic_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([clinic_id, queue_date], map: "uq_queues_clinic_date")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model registrations {
+  reg_id                                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  registered_at                           DateTime           @default(now()) @db.Timestamptz(6)
+  note                                    String?
+  apm_id                                  String?            @unique @db.Uuid
+  doctor_id                               String             @db.Uuid
+  patient_id                              String             @db.Uuid
+  booked_by                               String             @db.Uuid
+  cancelled_at                            DateTime?          @db.Timestamptz(6)
+  cancelled_by                            String?            @db.Uuid
+  cancellation_reason                     String?
+  status                                  String             @default("ACTIVE") @db.VarChar(15)
+  created_at                              DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at                              DateTime           @default(now()) @db.Timestamptz(6)
+  appointments                            appointments?      @relation(fields: [apm_id, patient_id], references: [apm_id, patient_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_registrations_appointment")
+  users_registrations_booked_byTousers    users              @relation("registrations_booked_byTousers", fields: [booked_by], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  users_registrations_cancelled_byTousers users?             @relation("registrations_cancelled_byTousers", fields: [cancelled_by], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  doctors                                 doctors            @relation(fields: [doctor_id], references: [doctor_id], onDelete: NoAction, onUpdate: NoAction)
+  patients                                patients           @relation(fields: [patient_id], references: [patient_id], onDelete: NoAction, onUpdate: NoAction)
+  service_requests                        service_requests[]
+
+  @@unique([reg_id, patient_id], map: "uq_registrations_id_patient")
+  @@unique([apm_id, patient_id])
+  @@index([doctor_id], map: "idx_registrations_doctor")
+  @@index([patient_id], map: "idx_registrations_patient")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model role_permissions {
+  role_id       String      @db.Uuid
+  permission_id String      @db.Uuid
+  permissions   permissions @relation(fields: [permission_id], references: [permission_id], onDelete: Cascade, onUpdate: NoAction)
+  roles         roles       @relation(fields: [role_id], references: [role_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([role_id, permission_id])
+  @@index([permission_id], map: "idx_role_permissions_permission")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model roles {
+  role_id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name             String             @unique @db.VarChar(50)
+  description      String?
+  created_at       DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime           @default(now()) @db.Timestamptz(6)
+  role_permissions role_permissions[]
+  user_roles       user_roles[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model service_requests {
+  service_req_id                             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reg_id                                     String           @db.Uuid
+  patient_id                                 String           @db.Uuid
+  service_type_id                            String           @db.Uuid
+  category                                   String           @db.VarChar(15)
+  ordered_by                                 String           @db.Uuid
+  ordered_at                                 DateTime         @default(now()) @db.Timestamptz(6)
+  external_order_id                          String?          @db.VarChar(50)
+  cancelled_at                               DateTime?        @db.Timestamptz(6)
+  cancelled_by                               String?          @db.Uuid
+  cancellation_reason                        String?
+  status                                     String           @default("ORDERED") @db.VarChar(15)
+  created_at                                 DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at                                 DateTime         @default(now()) @db.Timestamptz(6)
+  lab_results                                lab_results?
+  medical_records                            medical_records?
+  queue_entries                              queue_entries[]
+  registrations                              registrations    @relation(fields: [reg_id, patient_id], references: [reg_id, patient_id], onDelete: NoAction, onUpdate: NoAction, map: "fk_sr_registration")
+  service_types                              service_types    @relation(fields: [service_type_id, category], references: [service_type_id, category], onDelete: NoAction, onUpdate: NoAction, map: "fk_sr_service_type")
+  users_service_requests_cancelled_byTousers users?           @relation("service_requests_cancelled_byTousers", fields: [cancelled_by], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+  users_service_requests_ordered_byTousers   users            @relation("service_requests_ordered_byTousers", fields: [ordered_by], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([service_req_id, patient_id], map: "uq_sr_id_patient")
+  @@unique([service_req_id, patient_id, category], map: "uq_sr_id_patient_category")
+  @@index([patient_id], map: "idx_service_requests_patient")
+  @@index([reg_id], map: "idx_service_requests_reg")
+  @@index([service_type_id], map: "idx_service_requests_stype")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model service_types {
+  service_type_id         String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                    String                 @unique @db.VarChar(30)
+  name                    String                 @db.VarChar(100)
+  category                String                 @db.VarChar(15)
+  estimated_duration_time Int
+  default_priority        Int                    @default(0)
+  created_at              DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at              DateTime               @default(now()) @db.Timestamptz(6)
+  clinic_service_types    clinic_service_types[]
+  service_requests        service_requests[]
+
+  @@unique([service_type_id, category], map: "uq_service_types_id_category")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model user_roles {
+  user_id String @db.Uuid
+  role_id String @db.Uuid
+  roles   roles  @relation(fields: [role_id], references: [role_id], onDelete: Cascade, onUpdate: NoAction)
+  users   users  @relation(fields: [user_id], references: [user_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([user_id, role_id])
+  @@index([role_id], map: "idx_user_roles_role")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model users {
+  user_id                                               String                         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_type                                             String                         @db.VarChar(10)
+  full_name                                             String                         @db.VarChar(150)
+  national_id                                           String?                        @unique @db.VarChar(20)
+  dob                                                   DateTime?                      @db.Date
+  gender                                                String?                        @db.VarChar(10)
+  address                                               String?
+  email                                                 String?                        @unique @db.VarChar(150)
+  phone_num                                             String?                        @db.VarChar(20)
+  username                                              String?                        @unique @db.VarChar(50)
+  hashed_pw                                             String?                        @db.VarChar(255)
+  status                                                String                         @default("ACTIVE") @db.VarChar(10)
+  password_changed_at                                   DateTime?                      @db.Timestamptz(6)
+  created_at                                            DateTime                       @default(now()) @db.Timestamptz(6)
+  updated_at                                            DateTime                       @default(now()) @db.Timestamptz(6)
+  appointments                                          appointments[]
+  audit_logs                                            audit_logs[]
+  doctors_doctors_doctor_idTousers                      doctors?                       @relation("doctors_doctor_idTousers")
+  doctors_doctors_doctor_id_user_typeTousers            doctors?                       @relation("doctors_doctor_id_user_typeTousers")
+  lab_results                                           lab_results[]
+  patient_guardians                                     patient_guardians[]
+  staff_staff_idTousers                                 staff?                         @relation("staff_staff_idTousers")
+  staff_staff_id_user_typeTousers                       staff[]                        @relation("staff_staff_id_user_typeTousers")
+  patients_patients_patient_id_user_typeTousers         patients?                      @relation("patients_patient_id_user_typeTousers")
+  patients_patients_patient_idTousers                   patients?                      @relation("patients_patient_idTousers")
+  queue_entry_status_histories                          queue_entry_status_histories[]
+  queue_status_histories                                queue_status_histories[]
+  registrations_registrations_booked_byTousers          registrations[]                @relation("registrations_booked_byTousers")
+  registrations_registrations_cancelled_byTousers       registrations[]                @relation("registrations_cancelled_byTousers")
+  service_requests_service_requests_cancelled_byTousers service_requests[]             @relation("service_requests_cancelled_byTousers")
+  service_requests_service_requests_ordered_byTousers   service_requests[]             @relation("service_requests_ordered_byTousers")
+  user_roles                                            user_roles[]
+
+  @@unique([user_id, user_type], map: "uq_users_id_type")
+}

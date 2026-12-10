@@ -1,51 +1,234 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { BatteryFull, CalendarPlus, ClipboardList, House, Signal, UserRound, Wifi } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BatteryFull, CalendarPlus, ClipboardList, House, Signal, UserRound, Wifi } from "lucide-react";
 import {
-  INITIAL_APPOINTMENTS,
-  INITIAL_QUEUES,
-  PEOPLE,
   THEMES,
   THEME_ORDER,
   themeVars,
   ticketLabel,
   type Appointment,
+  type Lab,
   type Person,
   type Queue,
   type Visit,
-} from './data'
-import type { NewRelative } from './screens/AddRelativeSheet'
-import { Toast, cx } from './ui'
-import Login from './screens/Login'
-import Home from './screens/Home'
-import History from './screens/History'
-import HistoryDetail from './screens/HistoryDetail'
-import Profile from './screens/Profile'
-import Booking, { type BookingPayload } from './screens/Booking'
+} from "./data";
+import {
+  cancelAppointment,
+  cancelTicket,
+  changePassword,
+  checkIn,
+  clearSession,
+  createAppointment,
+  getAppointments,
+  getCheckInOptions,
+  getCurrentUser,
+  getDoctors,
+  getTickets,
+  getVisits,
+  requestGuardianOtp,
+  unlinkGuardian,
+  verifyGuardianOtp,
+  type AppointmentRecord,
+  type CheckInClinic,
+  type DoctorOption,
+  type PatientProfile,
+  type PatientRecord,
+  type TicketRecord,
+  type VisitRecord,
+} from "./api";
+import { Toast, cx } from "./ui";
+import Login from "./screens/Login";
+import Home from "./screens/Home";
+import History from "./screens/History";
+import HistoryDetail from "./screens/HistoryDetail";
+import Profile from "./screens/Profile";
+import Booking, { type BookingPayload } from "./screens/Booking";
+import type { NewRelative } from "./screens/AddRelativeSheet";
 
-type Tab = 'home' | 'booking' | 'history' | 'profile'
+type Tab = "home" | "booking" | "history" | "profile";
+const TABS: { id: Tab; label: string; Icon: typeof House }[] = [
+  { id: "home", label: "Trang chủ", Icon: House },
+  { id: "booking", label: "Đặt lịch", Icon: CalendarPlus },
+  { id: "history", label: "Lịch sử", Icon: ClipboardList },
+  { id: "profile", label: "Hồ sơ", Icon: UserRound },
+];
 
-const TICK_MS = 10000
-/** Paused queues resume after this many ticks in the demo. */
-const RESUME_AFTER = 6
-
-const DEPT_ROOM: Record<string, string> = {
-  'Khoa Nội': 'Phòng 204 · Tầng 2',
-  'Khoa Tim mạch': 'Phòng 305 · Tầng 3',
-  'Khoa Nội tiết': 'Phòng 210 · Tầng 2',
-  'Khoa Tai Mũi Họng': 'Phòng 115 · Tầng 1',
+function dateLabel(value: string | null) {
+  if (!value) return "Chưa cập nhật";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Chưa cập nhật";
+  return new Intl.DateTimeFormat("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
 }
 
-const TABS: { id: Tab; label: string; Icon: typeof House }[] = [
-  { id: 'home', label: 'Trang chủ', Icon: House },
-  { id: 'booking', label: 'Đặt lịch', Icon: CalendarPlus },
-  { id: 'history', label: 'Lịch sử', Icon: ClipboardList },
-  { id: 'profile', label: 'Hồ sơ', Icon: UserRound },
-]
+function mapPerson(record: PatientRecord, index: number): Person {
+  const dob = dateLabel(record.dob);
+  const birth = record.dob ? new Date(record.dob) : null;
+  const age = birth && !Number.isNaN(birth.getTime())
+    ? Math.max(0, new Date().getFullYear() - birth.getUTCFullYear())
+    : 0;
+  return {
+    id: record.patient_id,
+    name: record.full_name,
+    shortName: record.full_name,
+    relation: record.relationship === "SELF" ? "Bản thân" : record.relationship,
+    dob,
+    age,
+    gender: record.gender || "—",
+    mrn: record.code,
+    bhyt: record.insurance_num || "Chưa cập nhật",
+    cccd: record.national_id || "Chưa cập nhật",
+    phone: record.phone_num || "Chưa cập nhật",
+    theme: THEME_ORDER[index % THEME_ORDER.length],
+  };
+}
+
+function mapTicket(record: TicketRecord): Queue {
+  const match = record.ticket_num.match(/^(\D*)(\d+)$/);
+  const ticketNo = match ? Number(match[2]) : Number.parseInt(record.ticket_num, 10) || 0;
+  const status = record.status === "IN_SERVICE"
+    ? "in_service"
+    : record.status === "CALLED"
+      ? "called"
+      : record.status === "COMPLETED"
+        ? "completed"
+      : undefined;
+  return {
+    id: record.q_entry_id,
+    prefix: match?.[1] || "STT",
+    ticketNo,
+    currentNo: Math.max(0, ticketNo - record.people_ahead),
+    ahead: record.people_ahead,
+    service: record.service_name,
+    room: record.clinic_name,
+    floor: record.location || "Vị trí chưa cập nhật",
+    priorityReason: record.priority_reason ?? undefined,
+    canCancel: record.can_cancel,
+    flow: record.flow.map((step) => {
+      const match = step.ticket_num?.match(/(\d+)$/);
+      return {
+        id: step.id,
+        label: step.label,
+        type: step.type,
+        status: step.status,
+        ticketNo: match ? Number(match[1]) : undefined,
+        room: step.room_name ?? undefined,
+        location: step.room_location ?? undefined,
+        orderedAt: step.ordered_at,
+        startedAt: step.started_at ?? undefined,
+        completedAt: step.completed_at ?? undefined,
+        resultAt: step.result_at ?? undefined,
+      };
+    }),
+    pace: 0,
+    status,
+  };
+}
+
+function mapAppointment(record: AppointmentRecord): Appointment {
+  const date = new Date(record.scheduled_at);
+  const slot = Number.isNaN(date.getTime())
+    ? record.scheduled_at
+    : `${new Intl.DateTimeFormat("vi-VN", {
+        weekday: "long",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      }).format(date)} · ${new Intl.DateTimeFormat("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(date)}`;
+  return {
+    id: record.apm_id,
+    personId: "",
+    doctorId: record.doctor_id,
+    doctorName: record.doctor_name,
+    doctorTitle: record.specialization || "Bác sĩ",
+    department: record.department_name,
+    slot,
+    room: record.clinic_name,
+    status: record.status === "CANCELLED" ? "cancelled" : "upcoming",
+  };
+}
+
+function mapVisit(record: VisitRecord): Visit {
+  const date = new Date(record.visit_at);
+  const validDate = !Number.isNaN(date.getTime());
+  const labs = record.results.map((result) => {
+    const category = result.category.toLowerCase();
+    const name = result.service_name.toLowerCase();
+    const kind: Lab["kind"] = category.includes("xray") || category.includes("x_ray") || /x.quang|chụp/.test(name)
+      ? "xray"
+      : category.includes("ultrasound") || category.includes("imaging") || /siêu âm/.test(name)
+        ? "ultrasound"
+        : category.includes("ecg") || category.includes("cardio") || /điện tâm đồ/.test(name)
+          ? "ecg"
+          : category.includes("lab") || /xét nghiệm|máu/.test(name)
+            ? "blood"
+            : "other";
+    return {
+      id: result.id,
+      name: result.service_name,
+      kind,
+      summary: result.summary || "Đã có kết quả",
+      normal: undefined,
+      rows: [],
+      detail: result.detail,
+    };
+  });
+  const diagnosis = record.diagnosis_text || record.chief_complaint ||
+    record.services.join(", ") || "Lần khám hoàn tất";
+  const dateParts = validDate
+    ? new Intl.DateTimeFormat("en-CA", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        timeZone: "Asia/Ho_Chi_Minh",
+      }).formatToParts(date)
+    : [];
+  const datePart = (type: string) => dateParts.find((part) => part.type === type)?.value ?? "";
+  return {
+    id: record.id,
+    date: validDate
+      ? new Intl.DateTimeFormat("vi-VN", {
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+          timeZone: "Asia/Ho_Chi_Minh",
+        }).format(date)
+      : "Chưa cập nhật",
+    time: validDate
+      ? new Intl.DateTimeFormat("vi-VN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+          timeZone: "Asia/Ho_Chi_Minh",
+        }).format(date)
+      : "—",
+    iso: validDate ? `${datePart("year")}-${datePart("month")}-${datePart("day")}` : "",
+    department: record.clinic_name,
+    diagnosis,
+    icd: "",
+    doctorId: record.doctor_id,
+    doctorName: record.doctor_name,
+    doctorTitle: record.specialization || "Bác sĩ",
+    fee: 0,
+    symptoms: record.chief_complaint ? [record.chief_complaint] : [],
+    conclusion: record.diagnosis_text || "",
+    note: record.examination_note || "",
+    intakeNote: record.intake_note || undefined,
+    labs,
+  };
+}
 
 function StatusBar() {
   return (
     <div className="relative hidden h-11 shrink-0 items-center justify-between bg-transparent px-7 text-[15px] font-semibold text-ink sm:flex" aria-hidden="true">
-      <span className="tabular">9:41</span>
+      <span className="tabular">{new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(new Date())}</span>
       <span className="absolute top-2 left-1/2 h-7 w-28 -translate-x-1/2 rounded-full bg-ink" />
       <span className="flex items-center gap-1.5">
         <Signal size={16} strokeWidth={2.6} />
@@ -53,201 +236,214 @@ function StatusBar() {
         <BatteryFull size={22} strokeWidth={2} />
       </span>
     </div>
-  )
+  );
 }
 
 export default function App() {
-  const [authed, setAuthed] = useState(false)
-  const [tab, setTab] = useState<Tab>('home')
-  const [people, setPeople] = useState<Person[]>(PEOPLE)
-  const [viewId, setViewId] = useState('self')
-  const [queues, setQueues] = useState<Record<string, Queue[]>>(INITIAL_QUEUES)
-  const [appointments, setAppointments] = useState<Appointment[]>(INITIAL_APPOINTMENTS)
-  const [detail, setDetail] = useState<string | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
-  const tick = useRef(0)
-  const notified = useRef(new Set<string>())
-  const scroller = useRef<HTMLElement>(null)
+  const [profile, setProfile] = useState<PatientProfile | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [viewId, setViewId] = useState("");
+  const [queues, setQueues] = useState<Record<string, Queue[]>>({});
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [visits, setVisits] = useState<Record<string, Visit[]>>({});
+  const [doctors, setDoctors] = useState<DoctorOption[]>([]);
+  const [checkInClinics, setCheckInClinics] = useState<CheckInClinic[]>([]);
+  const [tab, setTab] = useState<Tab>("home");
+  const [detail, setDetail] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const scroller = useRef<HTMLElement>(null);
+  const clearToast = useCallback(() => setToast(null), []);
 
-  const clearToast = useCallback(() => setToast(null), [])
+  const refreshData = useCallback(async (patientIds: string[]) => {
+    const [ticketLists, appointmentLists, visitLists, availableDoctors, availableCheckInClinics] = await Promise.all([
+      Promise.all(patientIds.map((id) => getTickets(id))),
+      Promise.all(patientIds.map((id) => getAppointments(id))),
+      Promise.all(patientIds.map((id) => getVisits(id))),
+      getDoctors(),
+      getCheckInOptions(),
+    ]);
+    setQueues(Object.fromEntries(patientIds.map((id, index) => [id, ticketLists[index].map(mapTicket)])));
+    setAppointments(appointmentLists.flatMap((list, index) =>
+      list.map((appointment) => ({ ...mapAppointment(appointment), personId: patientIds[index] })),
+    ));
+    setVisits(Object.fromEntries(patientIds.map((id, index) => [id, visitLists[index].map(mapVisit)])));
+    setDoctors(availableDoctors);
+    setCheckInClinics(availableCheckInClinics);
+  }, []);
 
-  // Live queue simulation — stands in for a realtime socket feed.
-  useEffect(() => {
-    if (!authed) return
-    const t = setInterval(() => {
-      const n = ++tick.current
-      setQueues((prev) => {
-        const next: Record<string, Queue[]> = {}
-        for (const [pid, list] of Object.entries(prev)) {
-          next[pid] = list.map((q) => {
-            if (q.paused) return n >= RESUME_AFTER ? { ...q, paused: false } : q
-            if (q.ahead > 0 && n % q.pace === 0) return { ...q, currentNo: q.currentNo + 1, ahead: q.ahead - 1 }
-            return q
-          })
-        }
-        return next
-      })
-    }, TICK_MS)
-    return () => clearInterval(t)
-  }, [authed])
-
-  // Announce when one of the viewed person's queues reaches their turn.
-  useEffect(() => {
-    for (const q of queues[viewId] ?? []) {
-      if (q.ahead === 0 && !q.paused && !notified.current.has(q.id)) {
-        notified.current.add(q.id)
-        setToast(`Đến lượt ${ticketLabel(q.prefix, q.ticketNo)}! Mời vào ${q.room}`)
-        navigator.vibrate?.([300, 120, 300])
-      }
+  const acceptProfile = useCallback(async (nextProfile: PatientProfile) => {
+    const records = nextProfile.people ?? [];
+    const mappedPeople = records.map(mapPerson);
+    if (!mappedPeople.length) throw new Error("Tài khoản chưa có hồ sơ bệnh nhân");
+    setProfile(nextProfile);
+    setPeople(mappedPeople);
+    setViewId(mappedPeople[0].id);
+    try {
+      await refreshData(mappedPeople.map((person) => person.id));
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Không thể tải dữ liệu bệnh nhân");
     }
-  }, [queues, viewId])
+  }, [refreshData]);
 
   useEffect(() => {
-    scroller.current?.scrollTo({ top: 0 })
-  }, [tab, detail, authed])
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mode") === "reset" && params.has("token")) {
+      clearSession();
+      setCheckingSession(false);
+      return;
+    }
+    if (!localStorage.getItem("hospital.patient.token")) {
+      setCheckingSession(false);
+      return;
+    }
+    getCurrentUser()
+      .then(acceptProfile)
+      .catch(() => clearSession())
+      .finally(() => setCheckingSession(false));
+  }, [acceptProfile]);
 
-  const person = people.find((p) => p.id === viewId) ?? people[0]
+  useEffect(() => {
+    if (!profile || !people.length) return;
+    const refresh = () => refreshData(people.map((person) => person.id)).catch((error: unknown) => {
+      setToast(error instanceof Error ? error.message : "Không thể cập nhật dữ liệu");
+    });
+    const timer = window.setInterval(refresh, 10000);
+    return () => window.clearInterval(timer);
+  }, [profile, people, refreshData]);
 
-  const postpone = (queueId: string) => {
-    notified.current.delete(queueId)
-    setQueues((prev) => ({
-      ...prev,
-      [viewId]: prev[viewId].map((q) => (q.id === queueId ? { ...q, ahead: q.ahead + 3, postponed: true } : q)),
-    }))
-    setToast(`Đã lùi lượt 10 phút cho ${person.name}`)
-  }
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [tab, detail, profile]);
 
-  const cancelQueue = (queueId: string) => {
-    const q = queues[viewId]?.find((x) => x.id === queueId)
-    setQueues((prev) => ({ ...prev, [viewId]: prev[viewId].filter((x) => x.id !== queueId) }))
-    if (q) setToast(`Đã hủy lượt khám ${ticketLabel(q.prefix, q.ticketNo)} cho ${person.name}`)
-  }
+  const person = people.find((item) => item.id === viewId) ?? people[0];
+  const currentAppointments = appointments.filter((appointment) => appointment.personId === viewId);
+  const currentVisits = visits[viewId] ?? [];
+  const selectedVisit = currentVisits.find((visit) => visit.id === detail);
 
-  const cancelAppt = (id: string, reason = 'Người dùng tự hủy do bận') => {
-    setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'cancelled', cancelReason: reason } : a)))
-    setToast(`Đã hủy lịch khám cho ${person.name}`)
-  }
+  const handleCancelTicket = async (id: string) => {
+    if (!person) return;
+    try {
+      await cancelTicket(person.id, id);
+      await refreshData(people.map((item) => item.id));
+      setToast("Đã hủy lượt khám");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Không thể hủy lượt khám");
+    }
+  };
 
-  const reschedule = (id: string, slot: string) => {
-    setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, slot } : a)))
-    setToast(`Đã dời lịch sang ${slot}`)
-  }
+  const handleCancelAppointment = async (id: string) => {
+    if (!person) return;
+    try {
+      await cancelAppointment(person.id, id);
+      await refreshData(people.map((item) => item.id));
+      setToast("Đã hủy lịch khám");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Không thể hủy lịch khám");
+    }
+  };
 
-  const book = (v: Visit, slot: string) => {
-    setAppointments((prev) => [
-      {
-        id: `ap${Date.now()}`,
-        personId: viewId,
-        doctorId: v.doctorId,
-        department: v.department,
-        slot,
-        room: DEPT_ROOM[v.department] ?? 'Quầy tiếp đón · Tầng 1',
-        status: 'upcoming',
-      },
-      ...prev,
-    ])
-    setToast(`Đã đặt lịch cho ${person.name} — xem ở Trang chủ`)
-  }
+  const handleBook = async (payload: BookingPayload) => {
+    if (!person) throw new Error("Không tìm thấy hồ sơ bệnh nhân");
+    await createAppointment(person.id, {
+      doctor_id: payload.doctorId,
+      scheduled_at: payload.scheduledAt,
+      note: payload.symptomsNote,
+    });
+    await refreshData(people.map((item) => item.id));
+    setToast(`Đã đặt lịch khám cho ${person.name}`);
+  };
 
-  const addPerson = (r: NewRelative) => {
-    const id = `p${Date.now()}`
-    setPeople((prev) => {
-      const used = new Set(prev.map((p) => p.theme))
-      const theme = THEME_ORDER.find((k) => !used.has(k)) ?? THEME_ORDER[prev.length % THEME_ORDER.length]
-      return [
-        ...prev,
-        {
-          id,
-          name: r.name,
-          shortName: r.name,
-          relation: r.relation,
-          dob: 'Chưa cập nhật',
-          age: 0,
-          gender: '—',
-          mrn: `BN-26-${String(Date.now()).slice(-6)}`,
-          bhyt: r.bhyt,
-          cccd: r.cccd,
-          phone: r.phone,
-          theme,
-        },
-      ]
-    })
-    setQueues((prev) => ({ ...prev, [id]: [] }))
-  }
+  const handleCheckIn = async (clinicId: string, serviceTypeId: string) => {
+    if (!person) throw new Error("Không tìm thấy hồ sơ bệnh nhân");
+    await checkIn(person.id, clinicId, serviceTypeId);
+    await refreshData(people.map((item) => item.id));
+    setToast(`Đã lấy số khám cho ${person.name}`);
+  };
 
-  const unlink = (id: string) => {
-    setPeople((prev) => prev.filter((p) => p.id !== id))
-    setQueues((prev) => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
-    setAppointments((prev) => prev.filter((a) => a.personId !== id))
-    if (viewId === id) setViewId('self')
-  }
+  const handleGuardianOtp = async (relative: NewRelative) => {
+    return requestGuardianOtp({
+      full_name: relative.name,
+      national_id: relative.cccd,
+      insurance_num: relative.bhyt,
+      phone_num: relative.phone,
+      relationship: relative.relation,
+    });
+  };
+
+  const handleGuardianAdded = async () => {
+    const updatedProfile = await getCurrentUser();
+    await acceptProfile(updatedProfile);
+    setToast("Đã liên kết hồ sơ người thân");
+  };
+
+  const handleUnlinkGuardian = async (patientId: string) => {
+    await unlinkGuardian(patientId);
+    await acceptProfile(await getCurrentUser());
+  };
 
   const logout = () => {
-    setAuthed(false)
-    setTab('home')
-    setDetail(null)
-    setViewId('self')
+    clearSession();
+    setProfile(null);
+    setPeople([]);
+    setQueues({});
+    setAppointments([]);
+    setVisits({});
+    setViewId("");
+    setTab("home");
+    setDetail(null);
+  };
+
+  const handlePasswordChange = async (current: string, next: string) => {
+    await changePassword(current, next);
+    logout();
+  };
+
+  if (checkingSession) {
+    return <div className="grid min-h-screen place-items-center text-ink-2">Đang khôi phục phiên đăng nhập…</div>;
   }
 
   return (
     <div className="min-h-dvh bg-[radial-gradient(80%_60%_at_50%_0%,#d7eeec_0%,#e7eeee_60%,#dfe7e7_100%)] sm:flex sm:items-center sm:justify-center sm:p-6">
       <div
-        style={themeVars(THEMES[person.theme])}
+        style={themeVars(THEMES[person?.theme ?? "blue"])}
         className="relative mx-auto flex h-dvh w-full max-w-[430px] flex-col overflow-hidden bg-white sm:h-[880px] sm:max-h-[calc(100dvh-48px)] sm:w-[402px] sm:rounded-[56px] sm:border-[11px] sm:border-ink sm:shadow-[0_40px_80px_-30px_rgba(4,47,49,0.55)]"
       >
         <StatusBar />
-
         <main ref={scroller} className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {!authed ? (
-            <Login onLogin={() => setAuthed(true)} />
-          ) : tab === 'home' ? (
+          {!profile || !person ? (
+            <Login onLogin={acceptProfile} />
+          ) : tab === "home" ? (
             <Home
               account={people[0]}
               person={person}
               people={people}
               queues={queues[viewId] ?? []}
-              appointments={appointments.filter((a) => a.personId === viewId)}
+              appointments={currentAppointments}
+              checkInClinics={checkInClinics}
+              onCheckIn={handleCheckIn}
               onSwitchPerson={setViewId}
-              onPostpone={postpone}
-              onCancelQueue={cancelQueue}
-              onCancelAppt={cancelAppt}
-              onReschedule={reschedule}
+              onCancelQueue={(id) => { void handleCancelTicket(id); }}
+              onCancelAppt={(id) => { void handleCancelAppointment(id); }}
               onToast={setToast}
-              onOpenBooking={() => setTab('booking')}
+              onOpenBooking={() => setTab("booking")}
             />
-          ) : tab === 'booking' ? (
+          ) : tab === "booking" ? (
             <Booking
               person={person}
-              onCreateAppointment={(payload: BookingPayload) => {
-                setAppointments((prev) => [
-                  {
-                    id: `ap${Date.now()}`,
-                    personId: viewId,
-                    doctorId: payload.doctorId,
-                    department: payload.department,
-                    slot: payload.slot,
-                    room: payload.room,
-                    status: 'upcoming',
-                  },
-                  ...prev,
-                ])
-                setToast(`Đã đặt lịch khám cho ${person.name}`)
-              }}
-              onGoHome={() => setTab('home')}
+              doctors={doctors}
+              onCreateAppointment={handleBook}
+              onGoHome={() => setTab("home")}
             />
-          ) : tab === 'history' ? (
-            detail ? (
-              <HistoryDetail visitId={detail} onBack={() => setDetail(null)} />
+          ) : tab === "history" ? (
+            detail && selectedVisit ? (
+            <HistoryDetail visit={selectedVisit} onBack={() => setDetail(null)} />
             ) : (
-              <History 
-                person={person} 
-                appointments={appointments.filter((a) => a.personId === viewId)} // THÊM DÒNG NÀY
-                onOpen={setDetail} 
-                onBook={book} 
+              <History
+                person={person}
+                visits={currentVisits}
+                onOpen={setDetail}
+                onBook={() => setTab("booking")}
               />
             )
           ) : (
@@ -256,54 +452,54 @@ export default function App() {
               person={person}
               people={people}
               onSwitch={setViewId}
-              onAdd={addPerson}
-              onUnlink={unlink}
+              onAdd={handleGuardianAdded}
+              onRequestOtp={handleGuardianOtp}
+              onVerifyOtp={async (otpId, code) => { await verifyGuardianOtp(otpId, code); }}
+              onUnlink={handleUnlinkGuardian}
+              onChangePassword={handlePasswordChange}
+              canManageRelatives
               onLogout={logout}
               onToast={setToast}
             />
           )}
         </main>
-
-        {authed && (
+        {profile && (
           <nav
             aria-label="Điều hướng chính"
             className="shrink-0 border-t border-line/70 bg-white px-3 pt-1.5 pb-[max(env(safe-area-inset-bottom),10px)] sm:pb-5"
           >
             <ul className="grid grid-cols-4">
               {TABS.map(({ id, label, Icon }) => {
-                const active = tab === id
+                const active = tab === id;
                 return (
                   <li key={id}>
                     <button
                       type="button"
                       onClick={() => {
-                        setTab(id)
-                        if (id === 'history') setDetail(null)
+                        setTab(id);
+                        if (id === "history") setDetail(null);
                       }}
-                      aria-current={active ? 'page' : undefined}
+                      aria-current={active ? "page" : undefined}
                       className="flex min-h-16 w-full flex-col items-center justify-center gap-1"
                     >
-                      <span
-                        className={cx(
-                          'flex h-8 w-16 items-center justify-center rounded-full transition-colors',
-                          active ? 'bg-brand-100 text-brand-900' : 'text-ink-2',
-                        )}
-                      >
+                      <span className={cx(
+                        "flex h-8 w-16 items-center justify-center rounded-full transition-colors",
+                        active ? "bg-brand-100 text-brand-900" : "text-ink-2",
+                      )}>
                         <Icon size={24} strokeWidth={active ? 2.5 : 2} aria-hidden="true" />
                       </span>
-                      <span className={cx('text-[13px] sm:text-sm whitespace-nowrap', active ? 'font-bold text-brand-900' : 'font-medium text-ink-2')}>
+                      <span className={cx("text-[13px] whitespace-nowrap sm:text-sm", active ? "font-bold text-brand-900" : "font-medium text-ink-2")}>
                         {label}
-                      </span> 
+                      </span>
                     </button>
                   </li>
-                )
+                );
               })}
             </ul>
           </nav>
         )}
-
         <Toast message={toast} onDone={clearToast} />
       </div>
     </div>
-  )
+  );
 }

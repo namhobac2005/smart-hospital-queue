@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, BellRing, CalendarClock, CalendarPlus, CalendarX2, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, History, Inbox, MapPin, PauseCircle, Users, X, } from 'lucide-react'
+import { ArrowLeft, BellRing, CalendarClock, CalendarPlus, CalendarX2, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, History, Inbox, MapPin, PauseCircle, TicketPlus, Users, X, } from 'lucide-react'
 import { DOCTORS, MINUTES_PER_PERSON, SLOTS, THEMES, queueStatus, themeVars, ticketLabel,
   type Appointment, type Person, type Queue, } from '../data'
+import type { CheckInClinic } from '../api'
 import { Avatar, BottomSheet, Button, ConfirmDialog, StatusPill, cx } from '../ui'
+import QueueCheckIn from './QueueCheckIn'
 
 
 // THÊM dữ liệu cấu trúc Ngày -> Ca khám -> Khung giờ 1 tiếng (đặt phía trên component Home)
@@ -50,20 +52,28 @@ function QueueCard({
   q,
   total,
   onOpenAll,
-  onPostpone,
   onCancel,
+  onFlowStepClick,
 }: {
   q: Queue
   total: number
   onOpenAll: () => void
-  onPostpone: () => void
   onCancel: () => void
+  onFlowStepClick: (stepId: string) => void
 }) {
   const status = queueStatus(q)
-  const called = status === 'called'
+  const called = status === 'called' || status === 'in_service'
+  const inService = status === 'in_service'
+  const completed = status === 'completed'
   const paused = status === 'paused'
   const ewt = q.ahead * MINUTES_PER_PERSON
   const sub = called ? 'text-on-dark-2' : 'text-(--t-ink)'
+  const priorityLabels = {
+    ELDERLY: 'Người cao tuổi',
+    PREGNANT: 'Phụ nữ mang thai',
+    CHILD: 'Trẻ nhỏ',
+    STAFF: 'Ưu tiên khác',
+  } as const
   // const sub = 'text-white/90'
   
   return (
@@ -113,7 +123,11 @@ function QueueCard({
             {!paused && <span className="absolute inset-0 animate-ring rounded-full bg-ok" />}
             <span className={cx('relative size-3 rounded-full', paused ? 'bg-warn' : 'bg-ok')} />
           </span>
-          {called ? (
+          {completed ? (
+            <span>Bước này đã hoàn tất</span>
+          ) : inService ? (
+            <span>Bạn đang được khám tại {q.room}</span>
+          ) : called ? (
             <span>Mời bạn vào {q.room} ngay</span>
           ) : paused ? (
             <span>Phòng tạm dừng gọi số</span>
@@ -136,7 +150,7 @@ function QueueCard({
           <Clock3 size={26} className={cx('shrink-0', sub)} aria-hidden="true" />
           <div className="min-w-0">
             <dt className={cx('text-base', sub)}>Thời gian chờ dự kiến</dt>
-            <dd className="text-xl font-bold">{called ? 'Đến lượt bạn' : paused ? 'Đang cập nhật…' : `~ ${ewt} phút nữa`}</dd>
+            <dd className="text-xl font-bold">{completed ? 'Đã hoàn tất' : called ? 'Đến lượt bạn' : paused ? 'Đang cập nhật…' : `~ ${ewt} phút nữa`}</dd>
           </div>
         </div>
         <div className="flex items-center gap-3.5 py-3.5">
@@ -148,42 +162,113 @@ function QueueCard({
             </dd>
           </div>
         </div>
+        {q.priorityReason && (
+          <div className="flex items-center gap-3.5 py-3.5">
+            <Users size={26} className={cx('shrink-0', sub)} aria-hidden="true" />
+            <div className="min-w-0">
+              <dt className={cx('text-base', sub)}>Lý do ưu tiên</dt>
+              <dd className="text-xl font-bold">{priorityLabels[q.priorityReason]}</dd>
+            </div>
+          </div>
+        )}
       </dl>
 
+      {q.flow && q.flow.length > 0 && (
+        <section aria-label="Các bước khám" className="relative mt-5 rounded-2xl bg-white/75 px-4 py-4">
+          <h3 className="mb-3 text-base font-bold">Các bước khám</h3>
+          <ol className="space-y-3">
+            {q.flow.map((step, index) => {
+              const statusLabel = {
+                WAITING: 'Đang chờ',
+                CALLED: 'Đã gọi',
+                IN_PROGRESS: 'Đang thực hiện',
+                COMPLETED: 'Hoàn tất',
+                SKIPPED: 'Qua lượt',
+                CANCELLED: 'Đã hủy',
+              }[step.status]
+              const completed = step.status === 'COMPLETED'
+              const active = step.status === 'IN_PROGRESS' || step.status === 'CALLED'
+              const time = step.resultAt || step.completedAt || step.startedAt || step.orderedAt
+              return (
+                <li key={step.id} className="relative flex gap-3">
+                  <span className="relative flex w-7 shrink-0 justify-center">
+                    {index < q.flow!.length - 1 && <span className="absolute top-7 bottom-[-14px] w-0.5 bg-(--t-200)" />}
+                    <button
+                      type="button"
+                      disabled={step.ticketNo == null}
+                      onClick={() => onFlowStepClick(step.id)}
+                      className="relative z-10 grid size-7 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--t-solid) disabled:cursor-default"
+                      aria-label={step.ticketNo != null ? `Hiển thị số ${String(step.ticketNo).padStart(3, '0')} tại ${step.label}` : undefined}
+                    >
+                    <span
+                      className={cx(
+                        'relative z-10 grid size-7 place-items-center rounded-full text-sm font-bold',
+                        completed ? 'bg-ok text-white' : active ? 'bg-(--t-solid) text-white' : 'bg-(--t-100) text-(--t-ink)',
+                      )}
+                    >
+                      {index + 1}
+                    </span>
+                    </button>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={step.ticketNo == null}
+                    onClick={() => onFlowStepClick(step.id)}
+                    className={cx(
+                      'min-w-0 flex-1 pb-1 text-left',
+                      step.ticketNo != null ? 'rounded-lg hover:bg-(--t-50) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--t-solid)' : 'cursor-default',
+                    )}
+                    aria-label={step.ticketNo != null ? `Hiển thị số ${String(step.ticketNo).padStart(3, '0')} tại ${step.label}` : undefined}
+                  >
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="font-semibold">{step.label}</span>
+                      <span className={cx('shrink-0 text-sm font-semibold', completed ? 'text-ok-ink' : active ? 'text-brand-800' : 'text-ink-2')}>
+                        {statusLabel}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block text-sm text-ink-2">
+                      {step.room && <>{step.room}{step.location ? ` · ${step.location}` : ''} · </>}
+                      {step.ticketNo != null && <>Số {String(step.ticketNo).padStart(3, '0')} · </>}
+                      {step.type === 'CLINICAL' ? 'Khám tại phòng' : 'Cận lâm sàng'}
+                      {step.status === 'COMPLETED' && time && (
+                        <> · {new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit' }).format(new Date(time))}</>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+        </section>
+      )}
+
       <div className="relative mt-4 flex flex-col gap-2.5">
-        <button
-          type="button"
-          onClick={onPostpone}
-          disabled={q.postponed}
-          className={cx(
-            'flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl border-2 text-lg font-semibold transition active:scale-[0.98] disabled:opacity-70 disabled:cursor-not-allowed',
-            called
-              ? 'border-white bg-white text-ok-deep hover:bg-surface' // Thẻ đang xanh đậm -> Nút trắng, chữ xanh
-              : 'border-ok bg-ok text-white hover:bg-ok-deep'         // Thẻ đang nhạt -> Nút xanh, chữ trắng
-          )}
-        >
-          {q.postponed ? (
-            <>
-              <Check size={22} aria-hidden="true" /> Đã lùi lượt 30 phút
-            </>
-          ) : (
-            <>
-              <History size={22} aria-hidden="true" /> Xin lùi lượt (30 phút)
-            </>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className={cx(
-            'flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border-2 text-base font-semibold transition active:scale-[0.98]',
-            called
-              ? 'border-white bg-white text-bad hover:bg-bad-bg'  // Thẻ đang xanh đậm -> Nút trắng, chữ đỏ
-              : 'border-bad bg-bad text-white hover:bg-[#7f1616]' // Thẻ đang nhạt -> Nút đỏ, chữ trắng
-          )}
-        >
-          <X size={20} strokeWidth={2.6} aria-hidden="true" /> Hủy lượt khám
-        </button>
+        {completed ? (
+          <p className="rounded-xl bg-ok-bg px-4 py-3 text-center text-base font-semibold text-ok-ink">
+            Bước này đã hoàn tất
+          </p>
+        ) : inService ? (
+          <p className="rounded-xl bg-ok-bg px-4 py-3 text-center text-base font-semibold text-ok-ink">
+            Đã vào phòng khám · Không thể hủy lượt
+          </p>
+        ) : q.canCancel === false ? (
+          <p className="rounded-xl bg-surface px-4 py-3 text-center text-base font-semibold text-ink-2">
+            Đây là chỉ định của bác sĩ · Không thể hủy trên ứng dụng
+          </p>
+        ) : (
+          <button
+            type="button"
+            onClick={onCancel}
+            className={cx(
+              'flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border-2 text-base font-semibold transition active:scale-[0.98]',
+              called
+                ? 'border-white bg-white text-bad hover:bg-bad-bg'
+                : 'border-bad bg-bad text-white hover:bg-[#7f1616]'
+            )}
+          >
+            <X size={20} strokeWidth={2.6} aria-hidden="true" /> Hủy lượt khám
+          </button>
+        )}
       </div>
     </article>
   )
@@ -191,14 +276,16 @@ function QueueCard({
 
 function AppointmentCard({
   a,
-  onReschedule,
   onCancel,
 }: {
   a: Appointment
-  onReschedule: () => void
   onCancel: () => void
 }) {
-  const doc = DOCTORS[a.doctorId]
+  const doc = DOCTORS[a.doctorId] ?? {
+    id: a.doctorId,
+    name: a.doctorName ?? 'Bác sĩ',
+    title: a.doctorTitle ?? '',
+  }
   const [day, time] = a.slot.split(' · ')
   const cancelled = a.status === 'cancelled'
   return (
@@ -236,10 +323,7 @@ function AppointmentCard({
       {cancelled ? (
         <p className="px-4 pt-2 pb-4 text-base text-ink-2">Lịch hẹn này đã được hủy.</p>
       ) : (
-        <div className="grid grid-cols-2 gap-2.5 p-4">
-          <Button variant="secondary" size="md" onClick={onReschedule}>
-            <CalendarClock size={20} aria-hidden="true" /> Dời lịch
-          </Button>
+        <div className="grid grid-cols-1 gap-2.5 p-4">
           <button
             type="button"
             onClick={onCancel}
@@ -265,11 +349,11 @@ export default function Home({
   people,
   queues,
   appointments,
+  checkInClinics,
+  onCheckIn,
   onSwitchPerson,
-  onPostpone,
   onCancelQueue,
   onCancelAppt,
-  onReschedule,
   onToast,
   onOpenBooking,
 }: {
@@ -278,16 +362,17 @@ export default function Home({
   people: Person[]
   queues: Queue[]
   appointments: Appointment[]
+  checkInClinics: CheckInClinic[]
+  onCheckIn: (clinicId: string, serviceTypeId: string) => Promise<void>
   onSwitchPerson: (id: string) => void
-  onPostpone: (queueId: string) => void
   onCancelQueue: (queueId: string) => void
   onCancelAppt: (apptId: string) => void
-  onReschedule: (apptId: string, slot: string) => void
   onToast: (m: string) => void
   onOpenBooking: () => void
 }) {
   const [active, setActive] = useState(0)
   const [sheet, setSheet] = useState<null | 'queues' | 'people' | 'resched'>(null)
+  const [checkInOpen, setCheckInOpen] = useState(false)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [confirmSwitch, setConfirmSwitch] = useState<Person | null>(null)
   const track = useRef<HTMLDivElement>(null)
@@ -299,6 +384,7 @@ export default function Home({
 
   const selectedDayObj = AVAILABLE_SCHEDULE.find((d) => d.id === selectedDayId)
   const selectedSessionObj = selectedDayObj?.sessions.find((s) => s.id === selectedSessionId)
+  const queueCards = useRef(new Map<string, HTMLDivElement>())
   useEffect(() => {
     setActive(0)
     track.current?.scrollTo({ left: 0 })
@@ -312,8 +398,19 @@ export default function Home({
   const goTo = (i: number) => {
     const el = track.current
     if (!el) return
-    el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' })
+    const card = queueCards.current.get(queues[i]?.id)
+    el.scrollTo({ left: card?.offsetLeft ?? i * el.clientWidth, behavior: 'smooth' })
     setActive(i)
+  }
+
+  const goToQueue = (queueId: string) => {
+    const index = queues.findIndex((queue) => queue.id === queueId)
+    if (index < 0) {
+      onToast('Không tìm thấy thẻ hàng đợi của bước này')
+      return
+    }
+    goTo(index)
+    track.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
   const reschedAppt = appointments.find((a) => a.id === reschedId)
@@ -322,24 +419,13 @@ export default function Home({
 
   const runConfirm = () => {
     if (!confirm) return
-    if (confirm.kind === 'postpone') onPostpone(confirm.queueId)
     if (confirm.kind === 'cancelQueue') onCancelQueue(confirm.queueId)
     if (confirm.kind === 'cancelAppt') onCancelAppt(confirm.apptId)
-    if (confirm.kind === 'resched') onReschedule(confirm.apptId, confirm.slot)
     setConfirm(null)
   }
 
   // const upcoming = appointments.filter((a) => a.status === 'upcoming').length
-  const upcoming = appointments.filter((a) => {
-    if (a.status !== 'upcoming') return false
-    const match = a.slot.match(/(\d{1,2})\/(\d{1,2})/)
-    if (match) {
-      const day = parseInt(match[1], 10)
-      const month = parseInt(match[2], 10)
-      if (month < 10 || (month === 10 && day <= 25)) return false // Ẩn các lịch <= 25/10
-    }
-    return true
-  })
+  const upcoming = appointments.filter((a) => a.status === 'upcoming')
 
   return (
     <div className="pb-6">
@@ -383,12 +469,16 @@ export default function Home({
             </span>
             <h2 className="mt-4">Chưa có hàng đợi nào</h2>
             <p className="mt-2 text-base text-ink-2">
-              {person.name} hiện không có lượt khám nào hôm nay. Lấy số tại ki-ốt hoặc đặt lịch trước.
+              {person.name} hiện chưa có lượt khám hôm nay. Lấy số trực tiếp hoặc đặt lịch trước.
             </p>
-            <Button className="mt-6 border border-(--t-ink) !bg-(--t-100) !text-(--t-ink) hover:!bg-(--t-solid) hover:!text-white !shadow-none transition-colors" 
-              onClick={onOpenBooking}>
-              <CalendarPlus size={22} aria-hidden="true" /> Đặt lịch khám
-            </Button>
+            <div className="mt-6 flex flex-col gap-3">
+              <Button onClick={() => setCheckInOpen(true)}>
+                <TicketPlus size={22} aria-hidden="true" /> Lấy số khám
+              </Button>
+              <Button variant="secondary" onClick={onOpenBooking}>
+                <CalendarPlus size={22} aria-hidden="true" /> Đặt lịch khám
+              </Button>
+            </div>
           </div>
         ) : (
           <>
@@ -404,6 +494,10 @@ export default function Home({
               {queues.map((q, i) => (
                 <div
                   key={q.id}
+                  ref={(element) => {
+                    if (element) queueCards.current.set(q.id, element)
+                    else queueCards.current.delete(q.id)
+                  }}
                   className="relative w-full shrink-0 snap-center px-5 pb-6"
                   aria-hidden={i !== active || undefined}
                   inert={i !== active || undefined}
@@ -418,8 +512,8 @@ export default function Home({
                     q={q}
                     total={queues.length}
                     onOpenAll={() => setSheet('queues')}
-                    onPostpone={() => setConfirm({ kind: 'postpone', queueId: q.id })}
                     onCancel={() => setConfirm({ kind: 'cancelQueue', queueId: q.id })}
+                    onFlowStepClick={goToQueue}
                   />
                 </div>
               ))}
@@ -446,6 +540,13 @@ export default function Home({
           </>
         )}
       </section>
+      {queues.length > 0 && (
+        <div className="mt-2 px-5">
+          <Button variant="secondary" onClick={() => setCheckInOpen(true)}>
+            <TicketPlus size={22} aria-hidden="true" /> Lấy thêm số
+          </Button>
+        </div>
+      )}
 
       <section aria-labelledby="appt-title" className="mt-7 px-5">
         <div className="flex items-end justify-between pb-2.5">
@@ -464,14 +565,6 @@ export default function Home({
               <li key={a.id}>
                 <AppointmentCard
                   a={a}
-                  onReschedule={() => {
-                    setReschedId(a.id)
-                    setReschedStep(1)
-                    setSelectedDayId(null)
-                    setSelectedSessionId(null)
-                    setNewSlot(null)
-                    setSheet('resched')
-                  }}
                   onCancel={() => setConfirm({ kind: 'cancelAppt', apptId: a.id })}
                 />
               </li>
@@ -734,6 +827,13 @@ export default function Home({
       </BottomSheet>
 
       {/* Confirmations */}
+      <QueueCheckIn
+        open={checkInOpen}
+        clinics={checkInClinics}
+        patientName={person.name}
+        onClose={() => setCheckInOpen(false)}
+        onCheckIn={onCheckIn}
+      />
       {/* switch */}
       <ConfirmDialog
         open={!!confirmSwitch}
@@ -811,7 +911,7 @@ export default function Home({
       >
         {confirmAppt && (
           <p>
-            <strong className="text-ink">{confirmAppt.slot}</strong> với {DOCTORS[confirmAppt.doctorId].name} ·{' '}
+            <strong className="text-ink">{confirmAppt.slot}</strong> với {DOCTORS[confirmAppt.doctorId]?.name ?? confirmAppt.doctorName ?? 'Bác sĩ'} ·{' '}
             {confirmAppt.department}. Bạn sẽ cần đặt lịch mới nếu muốn khám lại.
           </p>
         )}
@@ -834,7 +934,7 @@ export default function Home({
             <dt>Sang:</dt>
             <dd className="tabular font-bold text-ink">{confirm.slot}</dd>
             <dt>Bác sĩ:</dt>
-            <dd>{DOCTORS[confirmAppt.doctorId].name}</dd>
+            <dd>{DOCTORS[confirmAppt.doctorId]?.name ?? confirmAppt.doctorName ?? 'Bác sĩ'}</dd>
           </dl>
         )}
       </ConfirmDialog>

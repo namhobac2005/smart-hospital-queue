@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 
-export type QueueStatus = 'called' | 'soon' | 'waiting' | 'paused' | 'missed' | 'cancelled'
+export type QueueStatus = 'called' | 'in_service' | 'soon' | 'waiting' | 'paused' | 'missed' | 'cancelled' | 'completed'
 
 export type Queue = {
   id: string
@@ -11,10 +11,26 @@ export type Queue = {
   service: string
   room: string
   floor: string
+  priorityReason?: 'ELDERLY' | 'PREGNANT' | 'CHILD' | 'STAFF'
   paused?: boolean
   postponed?: boolean
   /** Number of simulation ticks between each call — lower is faster. */
   pace: number
+  status?: 'called' | 'in_service' | 'soon' | 'waiting' | 'paused' | 'completed'
+  canCancel?: boolean
+  flow?: {
+    id: string
+    label: string
+    type: 'CLINICAL' | 'CLS'
+    status: 'WAITING' | 'CALLED' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED' | 'CANCELLED'
+    ticketNo?: number
+    room?: string
+    location?: string
+    orderedAt: string
+    startedAt?: string
+    completedAt?: string
+    resultAt?: string
+  }[]
 }
 
 export type Person = {
@@ -175,10 +191,11 @@ export const INITIAL_QUEUES: Record<string, Queue[]> = {
 }
 
 export function ticketLabel(prefix: string, n: number) {
-  return `${prefix}-${String(n).padStart(3, '0')}`
+  return String(n).padStart(3, '0')
 }
 
 export function queueStatus(q: Queue): QueueStatus {
+  if (q.status) return q.status
   if (q.paused) return 'paused'
   if (q.ahead <= 0) return 'called'
   if (q.ahead <= 3) return 'soon'
@@ -217,10 +234,11 @@ export type LabRow = { name: string; value: string; unit: string; range: string;
 export type Lab = {
   id: string
   name: string
-  kind: 'blood' | 'ultrasound' | 'xray' | 'ecg'
+  kind: 'blood' | 'ultrasound' | 'xray' | 'ecg' | 'other'
   summary: string
-  normal: boolean
+  normal?: boolean
   rows: LabRow[]
+  detail?: unknown
 }
 
 export type Visit = {
@@ -234,9 +252,12 @@ export type Visit = {
   icd: string
   doctorId: string
   fee: number
+  doctorName?: string
+  doctorTitle?: string
   symptoms: string[]
   conclusion: string
   note: string
+  intakeNote?: string
   labs: Lab[]
 }
 
@@ -429,6 +450,8 @@ export type Appointment = {
   department: string
   slot: string
   room: string
+  doctorName?: string
+  doctorTitle?: string
   status: 'upcoming' | 'cancelled'
   cancelReason?: string
 }

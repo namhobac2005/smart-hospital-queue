@@ -1,24 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
-import { BarChart3, ChevronDown, Hourglass, Info, LogOut, Pause, Play } from 'lucide-react'
-import { nowHHMM, orderStatus, type MedicalRecord, type Patient, type Room, type User } from '../data'
+import { ChevronDown, Hourglass, Info, LogOut, Pause, Play } from 'lucide-react'
+import { nowHHMM, type MedicalRecord, type Patient, type Room, type User } from '../data'
 import QueueSidebar from '../components/doctor/QueueSidebar'
 import PatientChart, { type CatalogItem } from '../components/doctor/PatientChart'
-import UndoToast, { type UndoState } from '../components/UndoToast'
 import { Logo, btn } from '../components/ui'
+import {
+  cancelServiceRequest,
+  createServiceRequest,
+  getDiagnosticServices,
+  recallPatient,
+  saveMedicalRecord,
+  saveServiceResult,
+  waitForClinicalResults,
+} from '../api'
 
 type Props = {
   user: User
   room: Room
   nurses: User[]
   onUpdateRoom: (roomId: string, fn: (r: Room) => Room) => void
+  onRefreshWorkspace: () => Promise<void>
   notify: (msg: string) => void
   onLogout: () => void
 }
 
 const EMPTY: MedicalRecord = { chiefComplaint: '', examinationNote: '', vitals: { pulse: '', bp: '', temp: '', spo2: '' }, diagnosisText: '' }
-
-// Demo: surface the undo toast for the last completion once per session.
-let introShown = false
 
 function PauseMenu({ paused, onToggle }: { paused: boolean; onToggle: () => void }) {
   const [open, setOpen] = useState(false)
@@ -61,17 +67,34 @@ function PauseMenu({ paused, onToggle }: { paused: boolean; onToggle: () => void
   )
 }
 
-export default function DoctorWorkspace({ user, room, nurses, onUpdateRoom, notify, onLogout }: Props) {
+export default function DoctorWorkspace({ user, room, nurses, onUpdateRoom, onRefreshWorkspace, notify, onLogout }: Props) {
   const [now, setNow] = useState(Date.now())
+  const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [viewId, setViewId] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, MedicalRecord>>({})
   const [synced, setSynced] = useState<Record<string, boolean>>({})
-  const [undo, setUndo] = useState<(UndoState & { snapshot: Patient[] }) | null>(null)
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
   }, [])
+
+  useEffect(() => {
+    getDiagnosticServices()
+      .then(setCatalog)
+      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Không thể tải danh mục cận lâm sàng'))
+  }, [notify])
+
+  const runClinicalAction = async (action: () => Promise<unknown>, success: string) => {
+    try {
+      await action()
+      await onRefreshWorkspace()
+      notify(success)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Không thể cập nhật cận lâm sàng')
+      throw error
+    }
+  }
 
   const ps = room.patients
   const by = (s: Patient['status']) => ps.filter((p) => p.status === s)
@@ -88,27 +111,6 @@ export default function DoctorWorkspace({ user, room, nurses, onUpdateRoom, noti
 
   const setPatients = (fn: (ps: Patient[]) => Patient[]) => onUpdateRoom(room.id, (r) => ({ ...r, patients: fn(r.patients) }))
   const update = (ids: Record<string, Partial<Patient>>) => setPatients((list) => list.map((x) => (ids[x.id] ? { ...x, ...ids[x.id] } : x)))
-  const withUndo = (message: string, change: () => void) => {
-    setUndo({ key: Date.now(), message, snapshot: ps })
-    change()
-  }
-
-  useEffect(() => {
-    if (introShown) return
-    introShown = true
-    const last = ps.find((p) => p.order === 1008 && p.status === 'done')
-    if (!last) return
-    const snapshot = ps.map((p) =>
-      p.id === last.id
-        ? { ...p, status: 'inroom' as const, startedAt: Date.now() - 7 * 60_000 }
-        : p.status === 'inroom'
-          ? { ...p, status: 'called' as const, startedAt: undefined, calledAt: Date.now() - 60_000 }
-          : p,
-    )
-    setUndo({ key: Date.now(), message: `Đã hoàn tất khám STT ${last.order} - ${last.name}`, snapshot })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
   // Principle 3: typing into the record of a called patient moves them to IN_SERVICE automatically.
   const onDraft = (rec: MedicalRecord) => {
     if (!active) return
@@ -134,9 +136,12 @@ export default function DoctorWorkspace({ user, room, nurses, onUpdateRoom, noti
   const finish = (status: 'done' | 'lab', label: string) => {
     if (!active) return
     const a = active
-    withUndo(`${label} STT ${a.order} - ${a.name}${next ? ` · Gọi ${next.order}` : ''}`, () =>
-      update({ ...persist({ status, updatedAt: nowHHMM(), startedAt: undefined }) }),
-    )
+    const change = () => update({ ...persist({ status, updatedAt: nowHHMM(), startedAt: undefined }) })
+    if (status === 'lab') change()
+    else {
+      change()
+      notify(`${label} STT ${a.order} - ${a.name}`)
+    }
     clearDraft(a.id)
     setViewId(null)
   }
@@ -176,18 +181,14 @@ export default function DoctorWorkspace({ user, room, nurses, onUpdateRoom, noti
             <span title="Đang chờ ngoài cửa" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand-soft px-3 text-[12.5px] whitespace-nowrap text-brand ring-1 ring-brand/15 ring-inset">
               <Hourglass size={14} /> <span className="hidden min-[1440px]:inline">Đang chờ ngoài cửa:</span>
               <b className="tabular">
-                {waiting} / {room.maxWaiting} BN
+                {waiting} bệnh nhân
               </b>
             </span>
-            <span title="Tiến độ định mức ngày" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-teal-50 px-3 text-[12.5px] whitespace-nowrap text-teal-800 ring-1 ring-teal-200 ring-inset">
-              <BarChart3 size={14} /> <span className="hidden min-[1440px]:inline">Tiến độ định mức ngày:</span>
+            <span title="Số lượt đã tiếp nhận hôm nay" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-teal-50 px-3 text-[12.5px] whitespace-nowrap text-teal-800 ring-1 ring-teal-200 ring-inset">
+              <span className="hidden min-[1440px]:inline">Đã tiếp nhận:</span>
               <b className="tabular">
-                Đã khám {done} · Đã nhận {ps.length} / {room.dailyQuota}
+                {ps.length} · Hoàn tất {done}
               </b>
-            </span>
-            <span title="Thời gian khám trung bình" className="inline-flex h-9 items-center gap-1.5 rounded-full bg-indigo-50 px-3 text-[12.5px] whitespace-nowrap text-indigo-800 ring-1 ring-indigo-200 ring-inset">
-              <Hourglass size={14} /> <span className="hidden min-[1440px]:inline">TG khám trung bình:</span>
-              <b className="tabular">8 phút</b> {/* THAY */}
             </span>
           </div>
 
@@ -225,6 +226,7 @@ export default function DoctorWorkspace({ user, room, nurses, onUpdateRoom, noti
           <PatientChart
             key={shown.id}
             patient={shown}
+            catalog={catalog}
             draft={draftOf(shown)}
             now={now}
             readOnly={readOnly}
@@ -234,32 +236,55 @@ export default function DoctorWorkspace({ user, room, nurses, onUpdateRoom, noti
             onDraft={onDraft}
             onBack={() => setViewId(null)}
             onSaveDraft={() => {
-              update(persist())
-              if (active) clearDraft(active.id)
-              notify(`Đã lưu nháp bệnh án STT ${active?.order}`)
+              finish('done', 'Đã lưu nháp bệnh án')
             }}
             onComplete={() => finish('done', 'Đã hoàn tất khám')}
-            onToLab={() => finish('lab', 'Đã chuyển chờ KQ CLS')}
-            
+            onToLab={() => {
+              if (!active) return
+              const patient = active
+              const record = { ...draftOf(patient), savedAt: nowHHMM() }
+              void (async () => {
+                try {
+                  await saveMedicalRecord(patient.id, record)
+                  await waitForClinicalResults(patient.id)
+                  finish('lab', 'Đã chuyển chờ KQ CLS')
+                  await onRefreshWorkspace()
+                  notify(`Đã chuyển STT ${patient.order} sang chờ kết quả CLS`)
+                } catch (error) {
+                  notify(error instanceof Error ? error.message : 'Không thể chuyển bệnh nhân sang chờ kết quả CLS')
+                }
+              })()
+            }}
             onAddOrder={(item: CatalogItem) => {
               if (!active) return
-              const t = Date.now()
-              const order = { ...item, id: `SR-${active.order}-${t}`, startAt: t + 15_000, readyAt: t + (item.type === 'LAB' ? 150_000 : 100_000) }
-              update({ [active.id]: { orders: [...(active.orders ?? []), order] } })
-              notify(`Đã chỉ định ${item.name} · ${item.room}`)
+              const patient = active
+              void runClinicalAction(
+                () => createServiceRequest(patient.id, item.service_type_id),
+                `Đã chỉ định ${item.name}`,
+              ).catch(() => undefined)
             }}
             onCancelOrder={(id) => {
               if (!active) return
               const o = active.orders?.find((x) => x.id === id)
-              if (!o || orderStatus(o, Date.now()) !== 'ORDERED') return
-              update({ [active.id]: { orders: active.orders!.filter((x) => x.id !== id) } })
-              notify(`Đã hủy chỉ định ${o.name}`)
+              if (!o) return
+              void runClinicalAction(
+                () => cancelServiceRequest(id),
+                `Đã hủy chỉ định ${o.name}`,
+              ).catch(() => undefined)
             }}
+            onSaveResult={(id, summary, detail) =>
+              runClinicalAction(
+                () => saveServiceResult(id, summary, detail),
+                'Đã lưu kết quả cận lâm sàng',
+              )
+            }
             onInviteBack={() => {
               if (!viewed) return
-              update({ [viewed.id]: { status: 'called', calledAt: Date.now() } })
-              notify(`Đã mời STT ${viewed.order} – ${viewed.name} vào phòng đọc kết quả`)
-              setViewId(null)
+              const patient = viewed
+              void runClinicalAction(
+                () => recallPatient(patient.id),
+                `Đã mời STT ${patient.order} – ${patient.name} vào phòng đọc kết quả`,
+              ).then(() => setViewId(null)).catch(() => undefined)
             }}
           />
         ) : (
@@ -272,17 +297,6 @@ export default function DoctorWorkspace({ user, room, nurses, onUpdateRoom, noti
         )}
       </div>
 
-      <UndoToast
-        side="left"
-        toast={undo}
-        onDismiss={() => setUndo(null)}
-        onUndo={() => {
-          if (!undo) return
-          setPatients(() => undo.snapshot)
-          setUndo(null)
-          notify('Đã hoàn tác thao tác vừa thực hiện')
-        }}
-      />
     </div>
   )
 }

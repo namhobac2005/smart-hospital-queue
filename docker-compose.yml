@@ -1,0 +1,55 @@
+services:
+  api:
+    build:
+      context: ./apps/api
+    env_file:
+      - ./apps/api/.env
+    container_name: hospital-api
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch("http://127.0.0.1:3000/health").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  patient-app:
+    build:
+      context: ./apps/patient-app
+      dockerfile: Dockerfile
+    container_name: hospital-patient-app
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  staff-web:
+    build:
+      context: ./apps/staff-web
+      dockerfile: Dockerfile
+    container_name: hospital-staff-web
+    ports:
+      - "5174:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  launcher:
+    image: nginx:alpine
+    container_name: hospital-launcher
+    ports:
+      - "8080:80"
+    volumes:
+      - ./docker/landing:/usr/share/nginx/html:ro
+    depends_on:
+      - patient-app
+      - staff-web
+    restart: unless-stopped

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MoreVertical, ArrowRightLeft, ArrowUpCircle, Check, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import type { Patient, QStatus } from '../data'
+import type { PriorityReason } from '../api'
 
 const PAGE_SIZE = 10
 type Tab = Extract<QStatus, 'waiting' | 'skipped' | 'done'>
@@ -13,15 +14,22 @@ const TABS: { id: Tab; label: string }[] = [
 type Props = {
   patients: Patient[]
   initialSelection?: string[]
-  onPrioritize: (p: Patient) => void
+  onPrioritize: (p: Patient, reason: PriorityReason) => void
   onMove: (ps: Patient[]) => void
 }
 
 function Level({ p }: { p: Patient }) {
   if (p.urgent)
     return <span className="rounded-md bg-red-50 px-1.5 py-0.5 text-[11.5px] font-semibold whitespace-nowrap text-red-700 ring-1 ring-red-200 ring-inset">Khẩn · đã đôn</span>
-  if (p.priority)
-    return <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[11.5px] font-semibold whitespace-nowrap text-amber-800 ring-1 ring-amber-200 ring-inset">Cao tuổi</span>
+  if (p.priority) {
+    const labels: Record<PriorityReason, string> = {
+      ELDERLY: 'Người cao tuổi',
+      PREGNANT: 'Phụ nữ mang thai',
+      CHILD: 'Trẻ nhỏ',
+      STAFF: 'Ưu tiên nhân viên',
+    }
+    return <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[11.5px] font-semibold whitespace-nowrap text-amber-800 ring-1 ring-amber-200 ring-inset">{labels[p.priorityReason ?? 'STAFF']}</span>
+  }
   return <span className="text-[12.5px] text-muted">Thường</span>
 }
 
@@ -184,14 +192,23 @@ export default function InspectorQueue({ patients, initialSelection = [], onPrio
                       </button>
                       
                       <div className="absolute right-0 top-[100%] mt-1 w-40 hidden group-focus-within:block bg-white border border-line rounded-lg shadow-lg z-50 py-1 overflow-hidden">
-                        <button
-                          disabled={p.urgent}
-                          onClick={() => onPrioritize(p)}
-                          className="w-full flex items-center gap-2 px-3 py-2 text-[13px] hover:bg-slate-50 text-ink disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-left"
-                        >
-                          {p.urgent ? <Check size={15} className="text-red-600" /> : <ArrowUpCircle size={15} className="text-red-600" />} 
-                          {p.urgent ? 'Đã đôn' : 'Đôn ưu tiên'}
-                        </button>
+                        {([
+                          ['ELDERLY', 'Người cao tuổi'],
+                          ['PREGNANT', 'Phụ nữ mang thai'],
+                          ['CHILD', 'Trẻ dưới 6 tuổi'],
+                          ['STAFF', 'Ưu tiên khác'],
+                        ] as const).map(([reason, label]) => (
+                          <button
+                            key={reason}
+                            onClick={() => onPrioritize(p, reason)}
+                            className="w-full flex items-center gap-2 px-3 py-2 text-[13px] hover:bg-slate-50 text-ink transition-colors text-left"
+                          >
+                            {p.priorityReason === reason
+                              ? <Check size={15} className="text-red-600" />
+                              : <ArrowUpCircle size={15} className="text-red-600" />}
+                            Ưu tiên · {label}
+                          </button>
+                        ))}
                         <button
                           onClick={() => onMove([p])}
                           className="w-full flex items-center gap-2 px-3 py-2 text-[13px] hover:bg-slate-50 text-ink transition-colors text-left"

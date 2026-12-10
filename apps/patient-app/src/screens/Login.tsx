@@ -1,6 +1,7 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
-import { CircleAlert, CircleCheck, Eye, EyeOff, Fingerprint, Lightbulb, Loader2, Phone, ScanFace } from 'lucide-react'
+import { useId, useState, type FormEvent, type ReactNode, type Ref } from 'react'
+import { CircleAlert, Eye, EyeOff, Loader2, Phone } from 'lucide-react'
 import { Button, HospitalMark, cx } from '../ui'
+import { completePasswordReset, login, registerPatient, requestPasswordReset, type PatientProfile } from '../api'
 
 function FloatingInput({
   label,
@@ -56,42 +57,82 @@ function FloatingInput({
   )
 }
 
-export default function Login({ onLogin }: { onLogin: () => void }) {
+export default function Login({ onLogin }: { onLogin: (profile: PatientProfile) => void | Promise<void> }) {
+  const [mode, setMode] = useState<'login' | 'register' | 'request-reset' | 'reset-complete'>(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('mode') === 'reset' && params.has('token') ? 'reset-complete' : 'login'
+  })
+  const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '')
   const [user, setUser] = useState('')
   const [pass, setPass] = useState('')
+  const [confirmPass, setConfirmPass] = useState('')
+  const [patientCode, setPatientCode] = useState('')
+  const [nationalId, setNationalId] = useState('')
+  const [email, setEmail] = useState('')
+  const [phone, setPhone] = useState('')
   const [show, setShow] = useState(false)
   const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
-  const [bio, setBio] = useState(false)
-  const [filled, setFilled] = useState(false)
-  const submitRef = useRef<HTMLButtonElement>(null)
 
-  const submit = (e?: FormEvent) => {
-    e?.preventDefault()
-    if (!user.trim() || !pass) {
-      setError('Vui lòng nhập đủ Tên đăng nhập và Mật khẩu.')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (mode === 'request-reset' && !user.trim()) {
+      setError('Nhập email, số điện thoại hoặc tên đăng nhập đã đăng ký.')
       return
     }
-    if (user.trim().toLowerCase() !== 'benhnhan' || pass !== '123') {
-      setError('Tên đăng nhập hoặc mật khẩu chưa đúng. Bạn có thể dùng tài khoản trải nghiệm bên dưới.')
+    if (mode === 'reset-complete' && pass.length < 8) {
+      setError('Mật khẩu mới cần có ít nhất 8 ký tự.')
+      return
+    }
+    if (mode === 'reset-complete' && pass !== confirmPass) {
+      setError('Mật khẩu xác nhận không khớp.')
+      return
+    }
+    if (mode === 'register' && (!patientCode.trim() || !nationalId.trim() || !user.trim() || !pass || !confirmPass)) {
+      setError('Vui lòng nhập đủ mã hồ sơ, CCCD, tên đăng nhập và mật khẩu.')
+      return
+    }
+    if (mode === 'login' && (!user.trim() || !pass)) {
+      setError('Vui lòng nhập thông tin đăng nhập và mật khẩu.')
+      return
+    }
+    if (mode === 'register' && pass !== confirmPass) {
+      setError('Mật khẩu xác nhận không khớp.')
       return
     }
     setError('')
+    setMessage('')
     setLoading(true)
-    setTimeout(onLogin, 700)
-  }
-
-  const autofill = () => {
-    setUser('benhNhan')
-    setPass('123')
-    setError('')
-    setFilled(true)
-    submitRef.current?.focus()
-  }
-
-  const biometric = () => {
-    setBio(true)
-    setTimeout(onLogin, 1500)
+    try {
+      if (mode === 'request-reset') {
+        const result = await requestPasswordReset(user.trim())
+        setMessage(result.message)
+      } else if (mode === 'reset-complete') {
+        const result = await completePasswordReset(resetToken, pass)
+        window.history.replaceState(null, '', window.location.pathname)
+        setMode('login')
+        setPass('')
+        setConfirmPass('')
+        setMessage(result.message)
+      } else {
+        const profile = mode === 'login'
+          ? await login(user.trim(), pass)
+          : await registerPatient({
+            patientCode: patientCode.trim(),
+            nationalId: nationalId.trim(),
+            username: user.trim(),
+            email: email.trim() || undefined,
+            phone: phone.trim() || undefined,
+            password: pass,
+          })
+        await onLogin(profile)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể đăng nhập')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -105,29 +146,56 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           <HospitalMark size={92} className="drop-shadow-[0_12px_20px_rgba(6,63,66,0.25)]" />
           <p className="mt-5 text-base font-semibold tracking-[0.12em] text-brand-800 uppercase">Smart Hospital</p>
           <h1 className="mt-1 text-[28px] leading-tight font-bold text-ink">Bệnh viện Thông Minh</h1>
-          <p className="mt-2 max-w-[18rem] text-base text-ink-2">Theo dõi lượt khám của bạn theo thời gian thực</p>
+          <p className="mt-2 max-w-[18rem] text-base text-ink-2">
+            {mode === 'login'
+              ? 'Theo dõi lượt khám của bạn theo thời gian thực'
+              : mode === 'register'
+                ? 'Kích hoạt tài khoản từ hồ sơ bệnh nhân đã có'
+                : mode === 'request-reset'
+                  ? 'Nhận hướng dẫn đặt lại mật khẩu qua thông tin liên hệ đã đăng ký'
+                  : 'Liên kết đặt lại mật khẩu chỉ dùng một lần và có thời hạn'}
+          </p>
         </div>
 
         <form onSubmit={submit} noValidate className="mt-9 flex flex-col gap-4">
-          <FloatingInput
-            label="Tên đăng nhập / SĐT"
+          {message && <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-base font-medium text-emerald-800">{message}</p>}
+          {mode === 'register' && (
+            <>
+              <FloatingInput
+                label="Mã hồ sơ bệnh nhân"
+                value={patientCode}
+                onChange={setPatientCode}
+                autoComplete="off"
+                invalid={!!error}
+              />
+              <FloatingInput
+                label="Số CCCD"
+                value={nationalId}
+                onChange={setNationalId}
+                autoComplete="off"
+                invalid={!!error}
+              />
+            </>
+          )}
+          {(mode === 'login' || mode === 'register' || mode === 'request-reset') && <FloatingInput
+            label={mode === 'login' ? 'Tên đăng nhập / Email / SĐT' : mode === 'register' ? 'Tạo tên đăng nhập' : 'Email, số điện thoại hoặc tên đăng nhập'}
             value={user}
-            onChange={(v) => {
-              setUser(v)
-              setFilled(false)
-            }}
-            autoComplete="username"
+            onChange={setUser}
+            autoComplete={mode === 'login' ? 'username' : mode === 'register' ? 'new-username' : 'username'}
             invalid={!!error}
-          />
-          <FloatingInput
-            label="Mật khẩu"
+          />}
+          {mode === 'register' && (
+            <>
+              <FloatingInput label="Email (không bắt buộc)" value={email} onChange={setEmail} autoComplete="email" invalid={!!error} />
+              <FloatingInput label="Số điện thoại (không bắt buộc)" value={phone} onChange={setPhone} autoComplete="tel" invalid={!!error} />
+            </>
+          )}
+          {(mode === 'login' || mode === 'register' || mode === 'reset-complete') && <FloatingInput
+            label={mode === 'login' ? 'Mật khẩu' : 'Mật khẩu mới'}
             type={show ? 'text' : 'password'}
             value={pass}
-            onChange={(v) => {
-              setPass(v)
-              setFilled(false)
-            }}
-            autoComplete="current-password"
+            onChange={setPass}
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             invalid={!!error}
             trailing={
               <button
@@ -140,7 +208,17 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                 {show ? <EyeOff size={24} aria-hidden="true" /> : <Eye size={24} aria-hidden="true" />}
               </button>
             }
-          />
+          />}
+          {(mode === 'register' || mode === 'reset-complete') && (
+            <FloatingInput
+              label="Xác nhận mật khẩu"
+              type="password"
+              value={confirmPass}
+              onChange={setConfirmPass}
+              autoComplete="new-password"
+              invalid={!!error}
+            />
+          )}
 
           {error && (
             <p role="alert" className="flex gap-2 rounded-xl bg-bad-bg px-4 py-3 text-base font-medium text-bad">
@@ -149,86 +227,40 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
             </p>
           )}
 
-          <div className="-mt-1 flex justify-end">
-            <button type="button" className="min-h-12 px-1 text-base font-semibold text-brand-800 underline-offset-4 hover:underline">
-              Quên mật khẩu?
-            </button>
-          </div>
-
-          <Button ref={submitRef} type="submit" disabled={loading}>
+          <Button type="submit" disabled={loading}>
             {loading ? (
               <>
-                <Loader2 size={22} className="animate-spin" aria-hidden="true" /> Đang đăng nhập…
+                <Loader2 size={22} className="animate-spin" aria-hidden="true" /> Đang xử lý…
               </>
             ) : (
-              'Đăng nhập'
+              mode === 'login' ? 'Đăng nhập'
+                : mode === 'register' ? 'Tạo tài khoản'
+                  : mode === 'request-reset' ? 'Gửi hướng dẫn'
+                    : 'Đặt lại mật khẩu'
             )}
           </Button>
         </form>
 
-        <button
-          type="button"
-          onClick={autofill}
-          className={cx(
-            'mt-4 flex w-full items-start gap-3 rounded-2xl border-2 border-dashed px-4 py-3.5 text-left transition active:scale-[0.99]',
-            filled ? 'border-ok bg-ok-bg' : 'border-warn/70 bg-warn-bg hover:border-warn',
-          )}
-        >
-          <span
-            className={cx(
-              'mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full',
-              filled ? 'bg-ok text-white' : 'bg-warn text-white',
-            )}
-            aria-hidden="true"
-          >
-            {filled ? <CircleCheck size={20} /> : <Lightbulb size={20} />}
-          </span>
-          <span className={cx('text-base leading-snug', filled ? 'text-ok-ink' : 'text-warn')}>
-            {filled ? (
-              <>
-                <strong className="font-bold">Đã điền sẵn tài khoản.</strong> Bấm “Đăng nhập” để tiếp tục.
-              </>
-            ) : (
-              <>
-                <strong className="font-bold">Trải nghiệm nhanh:</strong> Chạm để tự điền tài khoản{' '}
-                <strong className="font-bold">‘benhNhan’</strong> - mật khẩu <strong className="font-bold">‘123’</strong>
-              </>
-            )}
-          </span>
-        </button>
-
-        <div className="my-6 flex items-center gap-3 text-base text-ink-2" aria-hidden="true">
-          <span className="h-px flex-1 bg-line" />
-          hoặc
-          <span className="h-px flex-1 bg-line" />
-        </div>
-
-        <Button variant="secondary" onClick={biometric}>
-          <ScanFace size={24} aria-hidden="true" />
-          Đăng nhập bằng FaceID / Vân tay
-        </Button>
+        {mode === 'login' ? (
+          <>
+            <button type="button" disabled={loading} onClick={() => { setMode('register'); setError(''); setMessage('') }} className="mt-4 min-h-12 text-base font-semibold text-brand-800 underline-offset-4 hover:underline disabled:opacity-50">
+              Chưa có tài khoản? Đăng ký
+            </button>
+            <button type="button" disabled={loading} onClick={() => { setMode('request-reset'); setError(''); setMessage('') }} className="min-h-12 text-base font-semibold text-brand-800 underline-offset-4 hover:underline disabled:opacity-50">
+              Quên mật khẩu?
+            </button>
+          </>
+        ) : (
+          <button type="button" disabled={loading} onClick={() => { setMode('login'); setError(''); setMessage('') }} className="mt-4 min-h-12 text-base font-semibold text-brand-800 underline-offset-4 hover:underline disabled:opacity-50">
+            Quay lại đăng nhập
+          </button>
+        )}
 
         <p className="mt-auto flex items-center justify-center gap-2 pt-8 text-base text-ink-2">
           <Phone size={18} aria-hidden="true" /> Hỗ trợ 24/7: <strong className="font-semibold text-ink">1900 1234</strong>
         </p>
       </div>
 
-      {bio && (
-        <div
-          role="alertdialog"
-          aria-label="Đang xác thực sinh trắc học"
-          className="absolute inset-0 z-50 flex animate-fade-in flex-col items-center justify-center bg-brand-950/95 px-8 text-center text-white"
-        >
-          <div className="relative flex size-32 items-center justify-center">
-            <span className="absolute inset-0 animate-ring rounded-full border-4 border-brand-200/60" aria-hidden="true" />
-            <span className="flex size-32 items-center justify-center rounded-full bg-white/10">
-              <Fingerprint size={64} strokeWidth={1.6} aria-hidden="true" />
-            </span>
-          </div>
-          <p className="mt-8 text-2xl font-bold">Đang xác thực…</p>
-          <p className="mt-2 text-lg text-brand-200">Nhìn vào màn hình hoặc đặt ngón tay lên cảm biến</p>
-        </div>
-      )}
     </div>
   )
 }

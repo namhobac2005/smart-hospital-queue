@@ -1,183 +1,103 @@
-import { useMemo, useState } from 'react'
-import { CheckCircle2, CircleDashed, Database, MinusCircle } from 'lucide-react'
-import { DEPARTMENTS, deptName, type DeptId } from '../../admin/demo'
-import { AdminHeader, DemoBar, EmptyState, Panel, Select, StateGate, type ViewState } from '../../admin/ui'
+import { useEffect, useState } from 'react'
+import { CalendarDays, Trash2 } from 'lucide-react'
+import { AdminHeader, EmptyState, Panel, Select } from '../../admin/ui'
 import type { AdminPageProps } from '../../admin/store'
+import { createAdminSchedule, deleteAdminSchedule, getAdminSchedules, type AdminSchedule } from '../../api'
 
-const shiftOf = (hours: string) => (hours.startsWith('13') ? 'Chiều · 13:00–16:30' : hours.endsWith('11:30') ? 'Sáng · 07:00–11:30' : 'Cả ngày · 07:00–16:30')
+const today = () => {
+  const date = new Date()
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+const input = 'h-9 rounded-md border border-line bg-white px-2.5 text-[13px] outline-none focus:border-brand'
 
 export default function Resources({ user, users, store, notify, onLogout }: AdminPageProps) {
-  const [dept, setDept] = useState<DeptId | 'all'>('all')
-  const [view, setView] = useState<ViewState>('ready')
-  const clinics = store.clinics.filter((c) => dept === 'all' || c.dept === dept)
+  const [date, setDate] = useState(today())
+  const [clinicId, setClinicId] = useState('')
+  const [rows, setRows] = useState<AdminSchedule[]>([])
+  const [staffId, setStaffId] = useState('')
+  const [targetClinicId, setTargetClinicId] = useState('')
+  const [startsAt, setStartsAt] = useState('07:00')
+  const [endsAt, setEndsAt] = useState('15:00')
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const eligibleStaff = users.filter((item) => ['nurse', 'headnurse', 'staff'].includes(item.role) && item.status === 'active' && item.id)
 
-  const nurses = users.filter((u) => u.role === 'nurse')
-  const schedule = useMemo(() => {
-    const rows: { name: string; role: string; clinic: string; shift: string; status: 'scheduled' | 'off' | 'locked' }[] = []
-    clinics.forEach((c) => {
-      const off = c.id === '203'
-      rows.push({ name: c.doctor, role: 'Bác sĩ', clinic: c.name, shift: off ? '—' : shiftOf(c.hours), status: off ? 'off' : 'scheduled' })
-      nurses
-        .filter((n) => n.room === c.id)
-        .forEach((n) => rows.push({ name: n.fullName, role: 'Điều dưỡng', clinic: c.name, shift: n.status === 'locked' ? '—' : shiftOf(c.hours), status: n.status === 'locked' ? 'locked' : 'scheduled' }))
-    })
-    return rows
-  }, [clinics, nurses])
+  const reload = () => {
+    setLoading(true)
+    getAdminSchedules(date, clinicId)
+      .then(setRows)
+      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Không thể tải lịch làm việc'))
+      .finally(() => setLoading(false))
+  }
+  useEffect(reload, [date, clinicId])
 
-  const active = clinics.filter((c) => c.status === 'active').length
-  const docs = schedule.filter((s) => s.role === 'Bác sĩ' && s.status === 'scheduled').length
-  const nurseCount = schedule.filter((s) => s.role === 'Điều dưỡng' && s.status === 'scheduled').length
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!staffId || !targetClinicId) return
+    setSaving(true)
+    try {
+      await createAdminSchedule({
+        staff_id: staffId,
+        clinic_id: targetClinicId,
+        work_date: date,
+        starts_at: startsAt,
+        ends_at: endsAt,
+      })
+      notify('Đã xếp ca làm việc')
+      reload()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Không thể xếp ca')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const remove = async (id: string) => {
+    try {
+      await deleteAdminSchedule(id)
+      setRows((current) => current.filter((item) => item.schedule_id !== id))
+      notify('Đã hủy ca làm việc')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Không thể hủy ca')
+    }
+  }
+
+  const activeClinics = store.clinics.filter((clinic) => clinic.status === 'active')
   const th = 'px-3 py-2 text-left text-[10.5px] font-semibold tracking-wide text-muted uppercase'
-  const show = view === 'ready' || view === 'stale'
-
-  const summary = (label: string, value: string | number, sub: string, muted?: boolean) => (
-    <div className="rounded-xl border border-line bg-white px-4 py-3.5">
-      <div className="text-[12.5px] font-semibold text-slate-600">{label}</div>
-      <div className={`tabular mt-1 leading-none font-bold ${muted ? 'text-[14px] text-slate-400' : 'text-[26px] text-ink'}`}>{show ? value : '—'}</div>
-      <div className="mt-2 text-[11.5px] text-muted">{sub}</div>
-    </div>
-  )
 
   return (
     <div className="min-w-0 flex-1">
-      <AdminHeader
-        crumb="Quản trị / Nguồn lực & công suất"
-        title="Nguồn lực & công suất"
-        subtitle="Lịch làm việc, tình trạng hoạt động phòng khám và khả năng tiếp nhận"
-        user={user}
-        onLogout={onLogout}
-        notify={notify}
-      />
+      <AdminHeader crumb="Quản trị / Nguồn lực & công suất" title="Nguồn lực & công suất" subtitle="Quản lý lịch ca nhân viên và xem tình trạng phòng khám đang hoạt động" user={user} onLogout={onLogout} notify={notify} />
       <div className="space-y-4 px-7 py-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <DemoBar view={view} onView={setView} />
-          <Select<DeptId | 'all'> label="Khoa" value={dept} onChange={setDept} options={[{ id: 'all', label: 'Tất cả khoa' }, ...DEPARTMENTS.map((d) => ({ id: d.id, label: d.name }))]} />
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            ['Phòng khám hoạt động', activeClinics.length],
+            ['Nhân viên hoạt động', eligibleStaff.length],
+            ['Ca trong ngày', rows.length],
+          ].map(([label, value]) => <div key={label} className="rounded-xl border border-line bg-white px-4 py-3"><div className="text-[12px] font-semibold text-muted">{label}</div><div className="tabular mt-1 text-[25px] font-bold">{value}</div></div>)}
         </div>
 
-        <div className="grid grid-cols-4 gap-4">
-          {summary('Phòng khám đang hoạt động', `${active} / ${clinics.length}`, `${clinics.length - active} phòng tạm dừng`)}
-          {summary('Bác sĩ theo lịch làm việc', docs, 'Theo lịch hôm nay (minh họa)')}
-          {summary('Điều dưỡng theo lịch', nurseCount, 'Theo phân công phòng trong tài khoản')}
-          {summary('Nhân sự đã xác nhận có mặt', 'Chưa có dữ liệu chấm công', 'Cần tích hợp hệ thống chấm công', true)}
-        </div>
-
-        <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start gap-4">
-          <Panel title="Tình trạng hoạt động phòng khám" subtitle="Theo cấu hình phòng khám" bodyClass="">
-            {show ? (
-              <table className="w-full text-[12.5px]">
-                <thead className="border-b border-line bg-slate-50/70">
-                  <tr>
-                    <th className={`${th} pl-5`}>Phòng khám</th>
-                    <th className={th}>Khoa</th>
-                    <th className={th}>Giờ hoạt động</th>
-                    <th className={th}>Bác sĩ phụ trách</th>
-                    <th className={`${th} pr-5`}>Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {clinics.map((c) => (
-                    <tr key={c.id}>
-                      <td className="py-2 pr-3 pl-5 font-semibold text-ink">{c.name}</td>
-                      <td className="px-3 text-slate-600">{deptName(c.dept)}</td>
-                      <td className="tabular px-3 text-slate-600">{c.hours}</td>
-                      <td className="px-3 text-slate-700">{c.doctor}</td>
-                      <td className="px-3 pr-5">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-semibold ring-1 ring-inset ${
-                            c.status === 'active' ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' : 'bg-slate-100 text-slate-600 ring-slate-400/25'
-                          }`}
-                        >
-                          <span className={`size-1.5 rounded-full ${c.status === 'active' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                          {c.status === 'active' ? 'Hoạt động' : 'Tạm dừng'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className="p-5">
-                <StateGate view={view} onRetry={() => setView('ready')}>
-                  {null}
-                </StateGate>
-              </div>
-            )}
-          </Panel>
-
-          <Panel title="Mức sử dụng công suất" subtitle="Thời gian sử dụng thực tế ÷ thời gian khả dụng theo lịch">
-            <div className="flex items-start gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 px-4 py-3.5">
-              <Database size={18} className="mt-0.5 shrink-0 text-slate-400" />
-              <div>
-                <div className="text-[14px] font-semibold text-slate-700">Chưa đủ dữ liệu để tính công suất</div>
-                <p className="mt-0.5 text-[12.5px] text-muted">Cần bổ sung lịch làm việc và thời gian sử dụng thực tế. Hệ thống không suy ra công suất từ số lượt bệnh nhân.</p>
-              </div>
-            </div>
-            <h3 className="mt-4 mb-2 text-[11px] font-bold tracking-wider text-muted uppercase">Mức độ sẵn sàng dữ liệu</h3>
-            <ul className="divide-y divide-line rounded-lg border border-line text-[12.5px]">
-              {(
-                [
-                  ['Giờ hoạt động của phòng khám', 'Đã cấu hình', 'ok'],
-                  ['Lịch làm việc theo ca', 'Minh họa · chưa đồng bộ hệ thống nhân sự', 'partial'],
-                  ['Chấm công / xác nhận có mặt', 'Chưa có', 'none'],
-                  ['Thời gian sử dụng phòng thực tế', 'Chưa có', 'none'],
-                ] as const
-              ).map(([k, v, s]) => (
-                <li key={k} className="flex items-center gap-2.5 px-3 py-2">
-                  {s === 'ok' ? <CheckCircle2 size={15} className="text-emerald-600" /> : s === 'partial' ? <CircleDashed size={15} className="text-amber-600" /> : <MinusCircle size={15} className="text-slate-400" />}
-                  <span className="flex-1 text-slate-700">{k}</span>
-                  <span className={`text-[12px] ${s === 'ok' ? 'text-emerald-700' : s === 'partial' ? 'text-amber-700' : 'text-slate-400'}`}>{v}</span>
-                </li>
-              ))}
-            </ul>
-          </Panel>
-        </div>
-
-        <Panel title="Lịch làm việc hôm nay" subtitle="Phân biệt nhân sự theo lịch với nhân sự đã xác nhận có mặt · Dữ liệu minh họa" bodyClass="">
-          {show ? (
-            schedule.length ? (
-              <table className="w-full text-[12.5px]">
-                <thead className="border-b border-line bg-slate-50/70">
-                  <tr>
-                    <th className={`${th} pl-5`}>Nhân sự</th>
-                    <th className={th}>Vai trò</th>
-                    <th className={th}>Phòng khám</th>
-                    <th className={th}>Ca làm việc</th>
-                    <th className={th}>Lịch</th>
-                    <th className={`${th} pr-5`}>Xác nhận có mặt</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {schedule.map((s, i) => (
-                    <tr key={i}>
-                      <td className="py-2 pr-3 pl-5 font-semibold text-ink">{s.name}</td>
-                      <td className="px-3 text-slate-600">{s.role}</td>
-                      <td className="px-3 text-slate-600">{s.clinic}</td>
-                      <td className="tabular px-3 text-slate-700">{s.shift}</td>
-                      <td className="px-3">
-                        {s.status === 'scheduled' ? (
-                          <span className="text-[12px] font-semibold text-emerald-700">Theo lịch</span>
-                        ) : s.status === 'off' ? (
-                          <span className="text-[12px] font-medium text-slate-500">Không xếp lịch (phòng tạm dừng)</span>
-                        ) : (
-                          <span className="text-[12px] font-medium text-red-600">Tài khoản đã khóa</span>
-                        )}
-                      </td>
-                      <td className="px-3 pr-5 text-[12px] text-slate-400">Chưa có dữ liệu</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <EmptyState title="Không có lịch làm việc trong phạm vi đã chọn" />
-            )
-          ) : (
-            <div className="p-5">
-              <StateGate view={view} onRetry={() => setView('ready')}>
-                {null}
-              </StateGate>
-            </div>
-          )}
+        <Panel title="Xếp lịch làm việc" subtitle="Lịch được lưu theo nhân viên, phòng khám, ngày và khung giờ">
+          <form onSubmit={(event) => void save(event)} className="grid grid-cols-6 gap-2">
+            <label className="text-[11px] font-semibold text-muted">Ngày<input required type="date" value={date} onChange={(event) => setDate(event.target.value)} className={`${input} mt-1 block w-full`} /></label>
+            <label className="text-[11px] font-semibold text-muted">Nhân viên<select required value={staffId} onChange={(event) => setStaffId(event.target.value)} className={`${input} mt-1 block w-full`}><option value="">Chọn nhân viên</option>{eligibleStaff.map((item) => <option key={item.id} value={item.id}>{item.fullName} · {item.username}</option>)}</select></label>
+            <label className="text-[11px] font-semibold text-muted">Phòng khám<select required value={targetClinicId} onChange={(event) => setTargetClinicId(event.target.value)} className={`${input} mt-1 block w-full`}><option value="">Chọn phòng</option>{activeClinics.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label className="text-[11px] font-semibold text-muted">Bắt đầu<input required type="time" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} className={`${input} mt-1 block w-full`} /></label>
+            <label className="text-[11px] font-semibold text-muted">Kết thúc<input required type="time" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} className={`${input} mt-1 block w-full`} /></label>
+            <button disabled={saving || !eligibleStaff.length || !activeClinics.length} className="mt-4 h-9 rounded-lg bg-brand px-3 text-[13px] font-semibold text-white disabled:opacity-50">{saving ? 'Đang lưu…' : 'Xếp ca'}</button>
+          </form>
+          {!eligibleStaff.length && <p className="mt-3 text-[12px] text-amber-700">Chưa có tài khoản nhân viên được kích hoạt để xếp lịch.</p>}
         </Panel>
+
+        <Panel title="Lịch ca" subtitle="Ca đã xếp trong ngày được chọn" actions={
+          <div className="flex items-center gap-2">
+            <Select<string> label="Lọc phòng" value={clinicId} onChange={setClinicId} options={[{ id: '', label: 'Tất cả phòng' }, ...store.clinics.map((item) => ({ id: item.id, label: item.name }))]} />
+            <CalendarDays size={16} className="text-muted" />
+          </div>
+        } bodyClass="">
+          {rows.length ? <table className="w-full text-[13px]"><thead className="border-b border-line bg-slate-50/70"><tr>{['Nhân viên', 'Tài khoản', 'Phòng khám', 'Ngày', 'Ca làm việc', ''].map((label) => <th key={label} className={th}>{label}</th>)}</tr></thead><tbody className="divide-y divide-line">{rows.map((row) => <tr key={row.schedule_id}><td className="py-2.5 pl-5 font-semibold">{row.full_name}</td><td className="px-3 text-muted">{row.username}</td><td className="px-3">{row.clinic_name}</td><td className="px-3 tabular">{String(row.work_date).slice(0, 10)}</td><td className="px-3 tabular">{row.starts_at}–{row.ends_at}</td><td className="px-3 text-right"><button title="Hủy ca" onClick={() => void remove(row.schedule_id)} className="rounded p-2 text-slate-500 hover:bg-red-50 hover:text-red-600"><Trash2 size={15} /></button></td></tr>)}</tbody></table> : <EmptyState title={loading ? 'Đang tải lịch…' : 'Chưa có ca làm việc'} text={loading ? '' : 'Hãy chọn ngày khác hoặc thêm ca làm việc mới.'} />}
+        </Panel>
+        <p className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-[12px] text-muted">Dữ liệu chấm công và thời gian sử dụng phòng chưa được kết nối; không thể tính mức sử dụng công suất thực tế.</p>
       </div>
     </div>
   )

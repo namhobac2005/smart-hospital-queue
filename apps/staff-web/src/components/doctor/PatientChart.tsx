@@ -18,18 +18,7 @@ import { orderStatus, type MedicalRecord, type Patient, type ServiceRequest, typ
 import { PriorityBadge } from '../ActiveStage'
 import { Modal, btn } from '../ui'
 
-export type CatalogItem = Pick<ServiceRequest, 'type' | 'name' | 'room' | 'resultSummary'>
-
-const CATALOG: CatalogItem[] = [
-  { type: 'IMAGING', name: 'Điện tâm đồ (ECG 12 chuyển đạo)', room: 'Phòng CĐHA 202', resultSummary: 'Nhịp xoang đều, không biến đổi ST-T' },
-  { type: 'IMAGING', name: 'Siêu âm tim qua thành ngực', room: 'Phòng CĐHA 204', resultSummary: 'EF 62%, không rối loạn vận động vùng' },
-  { type: 'IMAGING', name: 'X-quang ngực thẳng', room: 'Phòng CĐHA 201', resultSummary: 'Bóng tim không to, phổi sáng đều' },
-  { type: 'IMAGING', name: 'Holter điện tim 24 giờ', room: 'Phòng CĐHA 202', resultSummary: 'Nhịp xoang, vài ngoại tâm thu nhĩ đơn độc' },
-  { type: 'LAB', name: 'Định lượng Troponin T & Bộ mỡ máu', room: 'Phòng XN 105', resultSummary: 'Troponin T bình thường · LDL-C 3,2 mmol/L' },
-  { type: 'LAB', name: 'Tổng phân tích tế bào máu', room: 'Phòng XN 105', resultSummary: 'Các chỉ số trong giới hạn bình thường' },
-  { type: 'LAB', name: 'NT-proBNP', room: 'Phòng XN 105', resultSummary: 'NT-proBNP 85 pg/mL (bình thường)' },
-  { type: 'LAB', name: 'Điện giải đồ & Creatinin', room: 'Phòng XN 105', resultSummary: 'Na 139 · K 4,1 · Creatinin 82 µmol/L' },
-]
+export type CatalogItem = { service_type_id: string; type: 'LAB' | 'IMAGING'; name: string; room: string }
 
 const QUICK = ['Đau tức ngực', 'Khó thở gắng sức', 'Hồi hộp đánh trống ngực', 'Chóng mặt']
 
@@ -60,12 +49,14 @@ export type ChartActions = {
   onComplete: () => void
   onAddOrder: (item: CatalogItem) => void
   onCancelOrder: (id: string) => void
+  onSaveResult: (id: string, summary: string, detail: string) => Promise<void>
   onBack: () => void
   onInviteBack: () => void
 }
 
 type Props = ChartActions & {
   patient: Patient
+  catalog: CatalogItem[]
   draft: MedicalRecord
   now: number
   readOnly: boolean
@@ -96,7 +87,7 @@ function OrderBadge({ o, now }: { o: ServiceRequest; now: number }) {
   if (s === 'COMPLETED')
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] font-semibold whitespace-nowrap text-emerald-700 ring-1 ring-emerald-200 ring-inset">
-        <span className="size-1.5 rounded-full bg-emerald-500" /> Đã có kết quả ({hhmm(o.readyAt)})
+        <span className="size-1.5 rounded-full bg-emerald-500" /> Đã có kết quả{o.readyAt ? ` (${hhmm(o.readyAt)})` : ''}
       </span>
     )
   if (s === 'IN_PROGRESS')
@@ -112,7 +103,7 @@ function OrderBadge({ o, now }: { o: ServiceRequest; now: number }) {
   )
 }
 
-function AddOrder({ existing, onAdd, disabled }: { existing: string[]; onAdd: (i: CatalogItem) => void; disabled: boolean }) {
+function AddOrder({ catalog, existing, onAdd, disabled }: { catalog: CatalogItem[]; existing: string[]; onAdd: (i: CatalogItem) => void; disabled: boolean }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -143,7 +134,7 @@ function AddOrder({ existing, onAdd, disabled }: { existing: string[]; onAdd: (i
               <div className="px-2.5 pt-2 pb-1 text-[10.5px] font-bold tracking-wider text-muted uppercase">
                 {t === 'IMAGING' ? 'Chẩn đoán hình ảnh · IMAGING' : 'Xét nghiệm · LAB'}
               </div>
-              {CATALOG.filter((c) => c.type === t).map((c) => {
+              {catalog.filter((c) => c.type === t).map((c) => {
                 const has = existing.includes(c.name)
                 return (
                   <button
@@ -165,6 +156,9 @@ function AddOrder({ existing, onAdd, disabled }: { existing: string[]; onAdd: (i
                   </button>
                 )
               })}
+              {!catalog.some((c) => c.type === t) && (
+                <p className="px-2.5 py-2 text-[12px] text-muted">Chưa có dịch vụ nào trong danh mục.</p>
+              )}
             </div>
           ))}
         </div>
@@ -176,6 +170,10 @@ function AddOrder({ existing, onAdd, disabled }: { existing: string[]; onAdd: (i
 export default function PatientChart(props: Props) {
   const { patient: p, draft, now, readOnly, next } = props
   const [detail, setDetail] = useState<ServiceRequest | null>(null)
+  const [editingResult, setEditingResult] = useState<ServiceRequest | null>(null)
+  const [resultSummary, setResultSummary] = useState('')
+  const [resultDetail, setResultDetail] = useState('')
+  const [savingResult, setSavingResult] = useState(false)
   const age = new Date().getFullYear() - p.birthYear
   const orders = p.orders ?? []
   const pendingOrders = orders.filter((o) => orderStatus(o, now) !== 'COMPLETED').length
@@ -341,7 +339,7 @@ export default function PatientChart(props: Props) {
             <div className="mb-1 text-[11px] font-bold tracking-wider text-muted uppercase">SERVICE_REQUESTS · LAB_RESULTS</div>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[13.5px] font-bold text-ink">4. Chỉ định Cận lâm sàng &amp; Kết quả</h3>
-              <AddOrder existing={orders.map((o) => o.name)} onAdd={props.onAddOrder} disabled={readOnly} />
+              <AddOrder catalog={props.catalog} existing={orders.map((o) => o.name)} onAdd={props.onAddOrder} disabled={readOnly} />
             </div>
             <div className="space-y-2.5">
               {orders.map((o) => {
@@ -362,7 +360,7 @@ export default function PatientChart(props: Props) {
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="text-[13.5px] leading-snug font-semibold text-ink">
-                          {o.name} <span className="font-normal text-muted">· {o.room}</span>
+                          {o.name} <span className="font-normal text-muted">· {o.room}{o.ticketNum ? ` · STT ${o.ticketNum}` : ''}</span>
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">{o.type}</span>
@@ -377,6 +375,18 @@ export default function PatientChart(props: Props) {
                           className="grid size-7 place-items-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
                         >
                           <X size={15} />
+                        </button>
+                      )}
+                      {s !== 'COMPLETED' && (!readOnly || p.status === 'lab') && (
+                        <button
+                          onClick={() => {
+                            setEditingResult(o)
+                            setResultSummary(o.resultSummary)
+                            setResultDetail(o.resultDetail ?? '')
+                          }}
+                          className="rounded-md px-2 py-1 text-[11.5px] font-semibold text-brand hover:bg-brand-soft"
+                        >
+                          Ghi kết quả
                         </button>
                       )}
                     </div>
@@ -426,7 +436,12 @@ export default function PatientChart(props: Props) {
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <div className="ml-auto flex items-center gap-2">
-              <button onClick={props.onSaveDraft} className={`${btn.base} ${btn.ghost} h-12 px-3.5`}>
+              <button
+                disabled={pendingOrders > 0}
+                title={pendingOrders > 0 ? 'Hãy chọn Lưu tạm & Chờ KQ CLS để lưu kết quả sau' : undefined}
+                onClick={props.onSaveDraft}
+                className={`${btn.base} ${btn.ghost} h-12 px-3.5`}
+              >
                 <Save size={16} /> Lưu nháp
               </button>
               <button
@@ -441,8 +456,8 @@ export default function PatientChart(props: Props) {
                 </span>
               </button>
               <button
-                disabled={!canDiagnose}
-                title={!canDiagnose ? 'Cần nhập chẩn đoán kết luận' : undefined}
+                disabled={!canDiagnose || pendingOrders > 0}
+                title={!canDiagnose ? 'Cần nhập chẩn đoán kết luận' : pendingOrders > 0 ? 'Hãy chờ hoặc hủy các chỉ định cận lâm sàng' : undefined}
                 onClick={props.onComplete}
                 className="inline-flex h-12 items-center gap-2.5 rounded-lg bg-emerald-600 px-4 text-left text-white shadow-md shadow-emerald-700/25 transition-all hover:bg-emerald-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
               >
@@ -471,6 +486,61 @@ export default function PatientChart(props: Props) {
         >
           <div className="rounded-lg bg-emerald-50 px-3 py-2 text-[13.5px] font-semibold text-emerald-900">{detail.resultSummary}</div>
           <p className="mt-3 text-[14px] leading-relaxed text-slate-700">{detail.resultDetail ?? 'Không có mô tả chi tiết. Xem phim/kết quả gốc tại hệ thống PACS/LIS.'}</p>
+        </Modal>
+      )}
+      {editingResult && (
+        <Modal
+          title="Ghi kết quả cận lâm sàng"
+          subtitle={editingResult.name}
+          icon={editingResult.type === 'IMAGING' ? <Zap size={19} /> : <FlaskConical size={19} />}
+          width={600}
+          onClose={() => setEditingResult(null)}
+          footer={
+            <>
+              <button disabled={savingResult} className={`${btn.base} ${btn.secondary}`} onClick={() => setEditingResult(null)}>
+                Hủy
+              </button>
+              <button
+                disabled={savingResult || !resultSummary.trim()}
+                className={`${btn.base} ${btn.primary}`}
+                onClick={async () => {
+                  if (!editingResult || !resultSummary.trim()) return
+                  setSavingResult(true)
+                  try {
+                    await props.onSaveResult(editingResult.id, resultSummary, resultDetail)
+                    setEditingResult(null)
+                  } catch {
+                    // The request handler reports the error; keep the form open for correction or retry.
+                  } finally {
+                    setSavingResult(false)
+                  }
+                }}
+              >
+                {savingResult ? 'Đang lưu…' : 'Lưu kết quả'}
+              </button>
+            </>
+          }
+        >
+          <label className="block text-[13px] font-semibold text-ink">
+            Tóm tắt kết quả
+            <input
+              value={resultSummary}
+              onChange={(event) => setResultSummary(event.target.value)}
+              maxLength={2000}
+              className="mt-1.5 h-10 w-full rounded-lg border border-line px-3 text-[14px] font-normal outline-none focus:border-brand focus:ring-3 focus:ring-brand/15"
+              placeholder="Nhập tóm tắt kết quả"
+            />
+          </label>
+          <label className="mt-4 block text-[13px] font-semibold text-ink">
+            Mô tả chi tiết
+            <textarea
+              value={resultDetail}
+              onChange={(event) => setResultDetail(event.target.value)}
+              rows={5}
+              className={`${area} mt-1.5`}
+              placeholder="Nhập thông số hoặc kết luận chi tiết"
+            />
+          </label>
         </Modal>
       )}
     </div>
